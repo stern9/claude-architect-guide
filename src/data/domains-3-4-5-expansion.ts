@@ -67,7 +67,7 @@ const batchDocs = (anchor: string, excerpt: string) =>
 export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   '3.1': {
     explanation:
-      'CLAUDE.md is context Claude reads, not enforced configuration. The guide names three levels: user (~/.claude/CLAUDE.md, only you), project (root CLAUDE.md or .claude/CLAUDE.md, shared through version control) and directory (a CLAUDE.md in a subfolder). Discovered files are concatenated, ordered from the filesystem root down to the working directory. Nothing is overridden, so two contradicting lines both reach the model and either may win. Files at and above the working directory load at launch; a subdirectory file loads when Claude reads files there. @path/to/import keeps files modular, resolves relative to the importing file and nests up to four hops. Imports organise text but do not save context, because imported content loads with its parent. When one person or session behaves differently, check which memory files are in play with /memory (current docs also point to /context to see what loaded). For rules that must never be broken, use permissions or hooks instead.',
+      'CLAUDE.md is context Claude reads, not enforced configuration. The guide names three levels: user (~/.claude/CLAUDE.md, only you), project (root CLAUDE.md or .claude/CLAUDE.md, shared through version control) and directory (a CLAUDE.md in a subfolder). Discovered files are concatenated, ordered from the filesystem root down to the working directory. Nothing is overridden, so two contradicting lines both reach the model and either may win. Files at and above the working directory load at launch; a subdirectory file loads when Claude reads files there. @path/to/import keeps files modular, resolves relative to the importing file and nests up to four hops. Imports organise text but do not save context, because imported content loads with its parent, so import selectively: each package’s CLAUDE.md pulls in only the standards its maintainers know apply to that package. When one person or session behaves differently, check which memory files are in play with /memory (current docs also point to /context to see what loaded). For rules that must never be broken, use permissions or hooks instead.',
     workedExample: {
       title: 'A payments team whose new hire gets different reviews',
       scenario:
@@ -85,7 +85,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '3.2': {
     explanation:
-      'Commands and skills are on-demand procedures; CLAUDE.md is always-loaded standards. Scope decides the audience: .claude/commands/ and .claude/skills/ in the repository reach the whole team through version control, while the same folders under ~/.claude/ are personal. A personal variant should take a different name so teammates are unaffected. Three SKILL.md frontmatter keys are examinable. context: fork runs the skill in an isolated subagent that cannot see your conversation, so the instructions must stand alone; use it for verbose analysis or exploratory brainstorming. argument-hint prompts the developer for expected parameters. allowed-tools is framed by Guide v1.1 as restricting tool access during execution. Live docs say it only pre-approves listed tools for that turn, and disallowed-tools or permission deny rules do the blocking. Live docs also report that custom commands have merged into skills, although existing command files still work.',
+      'Commands and skills are on-demand procedures; CLAUDE.md is always-loaded standards. Scope decides the audience: .claude/commands/ and .claude/skills/ in the repository reach the whole team through version control, while the same folders under ~/.claude/ are personal. A personal variant should take a different name so teammates are unaffected. Three SKILL.md frontmatter keys are examinable. context: fork runs the skill in an isolated subagent that cannot see your conversation, so the instructions must stand alone; use it for verbose analysis or exploratory brainstorming. argument-hint prompts developers for required parameters when they invoke the skill without arguments (that is the Guide v1.1 framing; live Claude Code shows it as an autocomplete hint). allowed-tools is framed by Guide v1.1 as restricting tool access during execution. Live docs say it only pre-approves listed tools for that turn, and disallowed-tools or permission deny rules do the blocking. Live docs also report that custom commands have merged into skills, although existing command files still work.',
     workedExample: {
       title: 'A dependency audit that floods the session',
       scenario:
@@ -211,7 +211,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '4.3': {
     explanation:
-      'For the exam, tool_use with a JSON schema as the tool input is the most reliable way to get schema-compliant data and remove JSON syntax errors. Know tool_choice: auto may answer in plain text; any forces some tool, useful when the document type is unknown and several schemas exist; a named tool forces that one, for example metadata extraction before enrichment. A schema cannot check meaning: totals can fail to add up and values can sit in the wrong field. Make fields optional or nullable when sources may lack them, so the model need not invent values. Add an "unclear" enum value, and "other" with a detail string. State normalisation rules for dates and units in the prompt. Live drift: some Claude 5.x models reject any and forced selection, and output_config.format offers native JSON outputs.',
+      'For the exam, tool_use with a JSON schema as the tool input is the most reliable way to get schema-compliant data and remove JSON syntax errors: define the schema as the tool’s input parameters, then read the extracted data from the tool_use block in the response. Know tool_choice: auto may answer in plain text; any forces some tool, useful when the document type is unknown and several schemas exist; a named tool forces that one, for example metadata extraction before enrichment. A schema cannot check meaning: totals can fail to add up and values can sit in the wrong field. Make fields optional or nullable when sources may lack them, so the model need not invent values. Add an "unclear" enum value, and "other" with a detail string. State normalisation rules for dates and units in the prompt. Live drift (DRIFT-04): the models listed in that card, and manual extended thinking, reject any and forced selection (Opus 5 and Haiku 5.5 still accept them), and output_config.format offers native JSON outputs.',
     workedExample: {
       title: 'Mixed claim forms of unknown type',
       scenario:
@@ -229,7 +229,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '4.4': {
     explanation:
-      'A retry only helps when it carries new information. Send the original document, the failed extraction and the specific validation error, then let the model correct itself. This works for format mismatches, structural mistakes and misplaced values. It cannot recover information that is absent from the source, for instance a figure that lives in an attachment you never provided: return null or route to a person instead of looping. Tool use removes syntax errors, so your validators should target semantics. Extract calculated_total beside stated_total to expose mismatches, and add conflict_detected when the document contradicts itself. Never patch a failed field with a typical default, because it looks valid downstream. For review-style output, record detected_pattern on every finding, naming the code construct that triggered it, so dismissal data reveals systematic prompt flaws rather than isolated misses.',
+      'A retry only helps when it carries new information. Send the original document, the failed extraction and the specific validation error, then let the model correct itself. This works for format mismatches, structural mistakes and misplaced values. It cannot recover information that is absent from the source, for instance a figure that lives in an attachment you never provided: return null or route to a person instead of looping. Tool use removes syntax errors, so your validators should target semantics (for example Pydantic validators in code). Extract calculated_total beside stated_total to expose mismatches, and add conflict_detected when the document contradicts itself. Never patch a failed field with a typical default, because it looks valid downstream. For review-style output, record detected_pattern on every finding, naming the code construct that triggered it, so dismissal data reveals systematic prompt flaws rather than isolated misses.',
     workedExample: {
       title: 'Purchase orders that fail the sum check',
       scenario:
@@ -247,7 +247,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '4.5': {
     explanation:
-      'The Message Batches API gives 50% cost savings with up to a 24-hour processing window and no guaranteed latency. Use it when nobody is blocked: overnight reports, weekly audits, nightly test generation. Keep blocking work, such as a pre-merge check, synchronous. Each request carries a unique custom_id; match results by it, never by order. Do the arithmetic before committing: worst case equals the wait until the next submission, plus 24 hours, plus your own post-processing. A 30-hour SLA with no other delay allows a gap of at most six hours, and the guide’s four-hour window leaves margin. Resubmit only failed or expired items, changing them if needed, such as chunking an oversized document. Refine the prompt on a sample first. The guide says a batch request cannot execute tools mid-request and return results.',
+      'The Message Batches API gives 50% cost savings with up to a 24-hour processing window and no guaranteed latency. Use it when nobody is blocked: overnight reports, weekly audits, nightly test generation. Keep blocking work, such as a pre-merge check, synchronous. Each request carries a unique custom_id; match results by it, never by order. Do the arithmetic before committing: worst case equals the wait until the next submission, plus 24 hours, plus your own post-processing. A 30-hour SLA with no other delay allows a gap of at most six hours, and the guide’s four-hour window leaves margin. Resubmit only failed or expired items, changing them if needed, such as chunking an oversized document. Poll the batch’s processing status until it ends before collecting results, and refine the prompt on a sample first. The guide says a batch request cannot execute tools mid-request and return results.',
     workedExample: {
       title: 'Contract summaries with a next-day promise',
       scenario:
@@ -283,7 +283,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '5.1': {
     explanation:
-      'Context is limited working memory, and recall degrades as it grows. Progressive summarisation turns exact amounts, percentages, dates and customer expectations into vague phrases, so pull transactional facts into a structured case-facts block that is sent with every request, outside the summarised history. With several issues, keep one structured entry per issue. Tool results are a major source of bloat: an order lookup may return forty fields when five matter, so trim before the result accumulates. The lost-in-the-middle effect means material at the start and end of a long input is handled more reliably than the middle: put a key-findings summary first and label sections clearly. The API is stateless between calls, so pass the conversation history each time. Upstream agents should return compact structured facts with dates and sources, not long reasoning chains.',
+      'Context is limited working memory, and recall degrades as it grows. Progressive summarisation turns exact amounts, percentages, dates and customer expectations into vague phrases, so pull transactional facts into a structured case-facts block that is sent with every request, outside the summarised history. With several issues, keep one structured entry per issue. Tool results are a major source of bloat: an order lookup may return forty fields when five matter, so trim before the result accumulates. The lost-in-the-middle effect means material at the start and end of a long input is handled more reliably than the middle: put a key-findings summary first and label sections clearly. The API is stateless between calls, so pass the conversation history each time. When downstream agents have limited context budgets, upstream agents should return key facts, citations and relevance scores, with dates and sources, not long reasoning chains.',
     workedExample: {
       title: 'A hotel dispute that loses the numbers',
       scenario:
@@ -373,7 +373,7 @@ export const DOMAIN_3_4_5_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '5.6': {
     explanation:
-      'Attribution disappears when a summary compresses findings without keeping the link between claim and source. Require subagents to emit structured claim-source mappings: claim, evidence excerpt, URL or document name, and publication or collection date, plus methodological context. The synthesis step must preserve and merge these mappings. When credible sources give different figures, report both with attribution rather than averaging them or silently picking one; a document-analysis agent can include both and annotate the conflict so the coordinator decides how to reconcile it. Dates matter because two numbers may reflect change over time, not disagreement. Structure reports so well-established findings are separate from contested ones, keep each source’s own characterisation, and note coverage gaps. Choose the form that fits the content: tables for financial figures, prose for news, structured lists for technical findings.',
+      'Attribution disappears when a summary compresses findings without keeping the link between claim and source. Require subagents to emit structured claim-source mappings: claim, evidence excerpt, URL or document name, and publication or collection date, plus methodological context. The synthesis step must preserve and merge these mappings. When credible sources give different figures, report both with attribution rather than averaging them or silently picking one; a document-analysis agent can include both and annotate the conflict so the coordinator decides how to reconcile it before passing findings to synthesis. Dates matter because two numbers may reflect change over time, not disagreement. Structure reports so well-established findings are separate from contested ones, keep each source’s own characterisation, and note coverage gaps. Choose the form that fits the content: tables for financial figures, prose for news, structured lists for technical findings.',
     workedExample: {
       title: 'Two market share figures for one product',
       scenario:
@@ -675,7 +675,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
     selectCount: 2,
     scenarioBrief:
       'Claude is implementing a tiered discount calculator. Review notes say rounding and tier boundaries affect each other, behaviour must stay within a performance budget, and the developer has no automated checks yet.',
-    stem: 'Which TWO practices will drive the most reliable improvement? (Select 2)',
+    stem: 'Which TWO practices will drive the most reliable improvement?',
     decisiveConstraint: 'Success is verifiable and two of the known problems interact.',
     options: [
       {
@@ -1229,7 +1229,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
     selectCount: 2,
     scenarioBrief:
       'Four regional subagents research recycling rules. Three finish. The fourth collects two relevant documents, then hits a source that stays unavailable after local retries and no substitute can be reached before the deadline.',
-    stem: 'Which TWO actions should the coordinator take? (Select 2)',
+    stem: 'Which TWO actions should the coordinator take?',
     decisiveConstraint: 'Useful work exists and one region is only partly covered.',
     options: [
       {
@@ -1371,7 +1371,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
     selectCount: 2,
     scenarioBrief:
       'A multi-agent code inventory runs for hours across forty modules. The coordinator’s context fills with verbose search output, and last week a machine restart forced the whole inventory to begin again.',
-    stem: 'Which TWO measures address these two problems? (Select 2)',
+    stem: 'Which TWO measures address these two problems?',
     decisiveConstraint: 'Context must shrink during the run and progress must survive a restart.',
     options: [
       {
@@ -1511,7 +1511,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
     selectCount: 2,
     scenarioBrief:
       'A pipeline consolidates supplier capacity from many documents into a planning report. Some are years old, some are undated, and newer filings sometimes state very different capacities for the same plant.',
-    stem: 'Which TWO design choices handle this uncertainty well? (Select 2)',
+    stem: 'Which TWO design choices handle this uncertainty well?',
     decisiveConstraint: 'Readers must judge age and reliability instead of seeing one merged number.',
     options: [
       {

@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import {
   CONTENT_PACK_VERSION,
-  DOMAINS,
   TRAP_LABELS,
   type AttemptRecord,
   type FsrsRating,
@@ -36,7 +35,7 @@ import {
   getScenarioMeta,
 } from './formatters';
 
-export type SessionMode = 'daily' | 'flip' | 'sprint' | 'mock';
+export type SessionMode = 'daily' | 'flip' | 'sprint' | 'scenario' | 'trap';
 
 interface QuestionSessionProps {
   initialQueue: QuestionItem[];
@@ -70,7 +69,6 @@ interface PendingSave {
 
 const PREF_STEM_FIRST_KEY = 'ccarf-pref-stem-first-v1';
 const PREF_CROSS_OUT_KEY = 'ccarf-pref-cross-out-v1';
-const MOCK_DURATION_MS = 120 * 60 * 1000;
 
 function readBoolPref(key: string, fallback = false): boolean {
   try {
@@ -139,6 +137,8 @@ export function QuestionSession({
   const instanceId = useId();
   const leaveDialogTitleId = `${instanceId}-leave-title`;
   const selectHintId = `${instanceId}-select-hint`;
+  const activeArtifactId = `${instanceId}-active-artifact`;
+  const debriefArtifactId = `${instanceId}-debrief-artifact`;
 
   const [queue, setQueue] = useState<QuestionItem[]>(initialQueue);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -173,9 +173,6 @@ export function QuestionSession({
   );
   const [sessionResults, setSessionResults] = useState<SessionResultItem[]>([]);
   const [isFinished, setIsFinished] = useState(false);
-  const [mockReviewFilter, setMockReviewFilter] = useState<
-    'all' | 'missed' | 'correct'
-  >('all');
 
   // Per-question state
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -195,14 +192,10 @@ export function QuestionSession({
   const [saveError, setSaveError] = useState<string | null>(null);
   const pendingSaveRef = useRef<PendingSave | null>(null);
 
-  // Active question timing + Mock 120-min countdown timing
+  // Active question timing
   const activeElapsedRef = useRef<number>(0);
   const segmentStartRef = useRef<number>(Date.now());
   const [elapsedMs, setElapsedMs] = useState(0);
-  const completedMockElapsedRef = useRef<number>(0);
-  const [mockRemainingMs, setMockRemainingMs] = useState<number>(
-    MOCK_DURATION_MS,
-  );
 
   const question = queue[currentIndex];
 
@@ -259,25 +252,14 @@ export function QuestionSession({
 
     document.addEventListener('visibilitychange', handleVisibility);
     const interval = window.setInterval(() => {
-      const qElapsed = readActiveElapsed();
-      setElapsedMs(qElapsed);
-      if (mode === 'mock') {
-        const remaining = Math.max(
-          0,
-          MOCK_DURATION_MS - (completedMockElapsedRef.current + qElapsed),
-        );
-        setMockRemainingMs(remaining);
-        if (remaining === 0) {
-          setIsFinished(true);
-        }
-      }
+      setElapsedMs(readActiveElapsed());
     }, 250);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(interval);
     };
-  }, [evaluation, isFinished, question, currentIndex, isPaused, mode]);
+  }, [evaluation, isFinished, question, currentIndex, isPaused]);
 
   // Close overflow menu on Escape or outside click
   useEffect(() => {
@@ -464,13 +446,6 @@ export function QuestionSession({
       return;
     }
 
-    // If retrying a failed mock-mode save, flush and advance
-    if (mode === 'mock' && pendingSaveRef.current) {
-      const ok = await flushPendingSave();
-      if (ok) advanceQueue();
-      return;
-    }
-
     const finalElapsed = Math.max(500, readActiveElapsed());
     const now = new Date();
     const result = evaluateAnswer(question, selectedIds);
@@ -521,16 +496,6 @@ export function QuestionSession({
       },
     ]);
 
-    if (mode === 'mock') {
-      completedMockElapsedRef.current += finalElapsed;
-      const ok = await flushPendingSave();
-      if (ok) {
-        advanceQueue();
-      }
-      return;
-    }
-
-    // Standard practice modes: show debrief immediately, jump to top, focus verdict h1
     setEvaluation(result);
     window.scrollTo({ top: 0, behavior: 'instant' });
     window.requestAnimationFrame(() => {
@@ -540,14 +505,13 @@ export function QuestionSession({
   };
 
   const handleRetrySave = async () => {
-    const ok = await flushPendingSave();
-    if (ok && mode === 'mock') {
-      advanceQueue();
-    }
+    await flushPendingSave();
   };
 
   const handleToggleGuessed = async () => {
     if (!question || !evaluation || !evaluation.isCorrect || isSaving) return;
+    if (!pendingSaveRef.current) return;
+
     const nextGuessed = !markedGuessed;
     const targetRating: FsrsRating = nextGuessed ? 'again' : 'good';
     const nextFsrs = scheduleTaskReview(
@@ -557,15 +521,17 @@ export function QuestionSession({
       reviewTimestamp,
     );
 
-    if (pendingSaveRef.current) {
-      pendingSaveRef.current = {
-        ...pendingSaveRef.current,
-        nextFsrs,
-        fsrsSaved: false,
-      };
-    } else {
-      return;
-    }
+    const updatedRecord: AttemptRecord = {
+      ...pendingSaveRef.current.record,
+      guessed: nextGuessed,
+    };
+
+    pendingSaveRef.current = {
+      record: updatedRecord,
+      nextFsrs,
+      attemptSaved: false,
+      fsrsSaved: false,
+    };
 
     const ok = await flushPendingSave();
     if (ok) {
@@ -648,7 +614,7 @@ export function QuestionSession({
     return formatNextInterval(reviewTimestamp, scheduled.due);
   }, [question, reviewTimestamp]);
 
-  /* ================= SESSION SUMMARY & MOCK RESULTS VIEW ================= */
+  /* ================= SESSION SUMMARY VIEW ================= */
   if (isFinished || !question) {
     const totalCount = sessionResults.length;
     const correctCount = sessionResults.filter((r) => r.isCorrect).length;
@@ -661,19 +627,12 @@ export function QuestionSession({
       ...new Set(sessionResults.flatMap((r) => r.missedTraps)),
     ];
 
-    const filteredMockResults =
-      mockReviewFilter === 'missed'
-        ? sessionResults.filter((r) => !r.isCorrect)
-        : mockReviewFilter === 'correct'
-          ? sessionResults.filter((r) => r.isCorrect)
-          : sessionResults;
-
     return (
       <div className="min-h-dvh bg-canvas px-4 pt-safe pb-sheet-safe">
         <div className="mx-auto max-w-prose divide-y divide-border-subtle">
           <header className="py-5">
             <p className="text-xs font-semibold tracking-wider text-accent uppercase">
-              {mode === 'mock' ? 'Exam Mock Complete' : 'Session Complete'}
+              Session Complete
             </p>
             <h1
               ref={summaryHeadingRef}
@@ -694,7 +653,7 @@ export function QuestionSession({
             <>
               {/* Score & Pace Row */}
               <section className="py-5">
-                <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <dl className="grid grid-cols-2 gap-4">
                   <div>
                     <dt className="text-xs text-muted-foreground">Score</dt>
                     <dd className="mt-0.5 font-mono text-2xl font-bold text-foreground">
@@ -720,57 +679,8 @@ export function QuestionSession({
                       Goal ≤ 2:00 / Q
                     </dd>
                   </div>
-
-                  {mode === 'mock' && (
-                    <div>
-                      <dt className="text-xs text-muted-foreground">
-                        Total time
-                      </dt>
-                      <dd className="mt-0.5 font-mono text-2xl font-bold text-foreground">
-                        {formatTimer(totalElapsedMs)}
-                      </dd>
-                      <dd className="text-xs text-muted-foreground">
-                        of 120:00 limit
-                      </dd>
-                    </div>
-                  )}
                 </dl>
               </section>
-
-              {/* Domain Breakdown in Mock Mode */}
-              {mode === 'mock' && (
-                <section className="space-y-3 py-5">
-                  <h2 className="text-lg font-semibold text-foreground">
-                    Score by exam domain
-                  </h2>
-                  <ul role="list" className="divide-y divide-border-subtle">
-                    {DOMAINS.map((domain) => {
-                      const items = sessionResults.filter(
-                        (r) => r.question.domainId === domain.id,
-                      );
-                      const right = items.filter((r) => r.isCorrect).length;
-                      return (
-                        <li
-                          key={domain.id}
-                          className="flex items-center justify-between gap-2 py-2.5 text-sm"
-                        >
-                          <span className="text-foreground">
-                            {domain.shortTitle}{' '}
-                            <span className="text-xs text-muted-foreground">
-                              ({domain.weight}%)
-                            </span>
-                          </span>
-                          <span className="font-mono text-xs font-semibold text-foreground">
-                            {items.length > 0
-                              ? `${right}/${items.length} (${Math.round((right / items.length) * 100)}%)`
-                              : '—'}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              )}
 
               {/* Mistake Patterns Triggered */}
               {uniqueTraps.length > 0 && (
@@ -793,131 +703,6 @@ export function QuestionSession({
                       </li>
                     ))}
                   </ul>
-                </section>
-              )}
-
-              {/* Reviewable Question List in Mock Mode */}
-              {mode === 'mock' && (
-                <section className="space-y-3 py-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-lg font-semibold text-foreground">
-                      Review answers ({filteredMockResults.length})
-                    </h2>
-                    <div
-                      role="group"
-                      aria-label="Filter mock review questions"
-                      className="flex gap-1.5"
-                    >
-                      {(
-                        [
-                          ['all', `All (${totalCount})`],
-                          ['missed', `Missed (${totalCount - correctCount})`],
-                          ['correct', `Correct (${correctCount})`],
-                        ] as const
-                      ).map(([filterKey, label]) => (
-                        <button
-                          key={filterKey}
-                          type="button"
-                          aria-pressed={mockReviewFilter === filterKey}
-                          onClick={() => setMockReviewFilter(filterKey)}
-                          className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                            mockReviewFilter === filterKey
-                              ? 'border-accent bg-surface-elevated text-accent'
-                              : 'border-border-subtle bg-surface text-secondary hover:text-foreground'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="divide-y divide-border-subtle border-y border-border-subtle">
-                    {filteredMockResults.map((item, idx) => {
-                      const sorted = sortDebriefOptions(
-                        item.question.options,
-                        item.selectedIds,
-                      );
-                      return (
-                        <details key={item.question.id} className="group py-3">
-                          <summary className="flex min-h-12 cursor-pointer list-none items-start justify-between gap-3 text-left">
-                            <span className="min-w-0 flex-1">
-                              <span
-                                className={`font-mono text-xs font-semibold ${
-                                  item.isCorrect
-                                    ? 'text-success'
-                                    : 'text-danger'
-                                }`}
-                              >
-                                {item.isCorrect ? '✓ Correct' : '✕ Missed'} · Q
-                                {idx + 1} · Lesson {item.question.taskId}
-                              </span>
-                              <span className="mt-1 block text-sm font-medium text-foreground">
-                                {item.question.stem}
-                              </span>
-                            </span>
-                            <ChevronDown
-                              aria-hidden="true"
-                              className="mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-                            />
-                          </summary>
-
-                          <div className="mt-3 space-y-3 border-t border-border-subtle pt-3">
-                            <p className="text-sm leading-relaxed text-secondary">
-                              {item.question.decisiveConstraint}
-                            </p>
-
-                            <div className="divide-y divide-border-subtle">
-                              {sorted.map((opt) => {
-                                const picked = item.selectedIds.includes(
-                                  opt.id,
-                                );
-                                return (
-                                  <div key={opt.id} className="py-2.5 text-sm">
-                                    <p className="font-semibold text-foreground">
-                                      <span
-                                        className={
-                                          opt.isCorrect
-                                            ? 'text-success'
-                                            : 'text-danger'
-                                        }
-                                      >
-                                        {opt.isCorrect ? '✓' : '✕'} {opt.id}.
-                                      </span>{' '}
-                                      {opt.text}{' '}
-                                      {picked && (
-                                        <span className="text-xs font-normal text-muted-foreground">
-                                          (Your answer)
-                                        </span>
-                                      )}
-                                    </p>
-                                    <p className="mt-1 text-secondary">
-                                      <strong className="text-foreground">
-                                        {opt.isCorrect
-                                          ? 'Why it works.'
-                                          : 'Why not.'}
-                                      </strong>{' '}
-                                      {opt.rationale}
-                                    </p>
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenTaskBrief(item.question.taskId)
-                              }
-                              className="inline-flex min-h-11 items-center rounded-xl border border-border-strong bg-surface px-3.5 py-2 text-xs font-semibold text-accent transition-colors hover:bg-surface-elevated"
-                            >
-                              Read full lesson ({item.question.taskId})
-                            </button>
-                          </div>
-                        </details>
-                      );
-                    })}
-                  </div>
                 </section>
               )}
             </>
@@ -956,7 +741,7 @@ export function QuestionSession({
       !siblingIsAlreadyNext,
   );
 
-  // Header progress indicator against initialQueue.length (shows "Twist" when viewing an inserted twin)
+  // Header progress indicator against initialQueue.length
   const initialIndex = initialIdOrder.indexOf(question.id);
   const isInsertedTwin = initialIndex === -1;
   const completedInitialCount = initialIdOrder.filter((id) =>
@@ -972,21 +757,15 @@ export function QuestionSession({
     ),
   );
 
-  const showClock = mode === 'sprint' || mode === 'mock';
-  const clockLabel =
-    mode === 'mock' ? formatTimer(mockRemainingMs) : formatTimer(elapsedMs);
-  const clockWarning =
-    mode === 'mock' ? mockRemainingMs < 10 * 60 * 1000 : elapsedMs > 120_000;
+  const showClock = mode === 'sprint' || mode === 'scenario';
+  const clockLabel = formatTimer(elapsedMs);
+  const clockWarning = elapsedMs > 120_000;
 
   // Submit button copy
   const remainingSelections = question.selectCount - selectedIds.length;
   const submitLabel =
     selectedIds.length === question.selectCount
-      ? mode === 'mock'
-        ? currentIndex + 1 < queue.length
-          ? 'Save & next'
-          : 'Finish exam'
-        : 'Check answer'
+      ? 'Check answer'
       : question.selectCount > 1
         ? selectedIds.length === 0
           ? `Choose ${question.selectCount} answers`
@@ -1006,7 +785,7 @@ export function QuestionSession({
 
   return (
     <div className="min-h-dvh bg-canvas pb-28">
-      {/* Single-Row Sticky Header (<= 56px tall, fits 320px without clipping) */}
+      {/* Single-Row Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-border-subtle bg-canvas pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-13 max-w-lg items-center justify-between gap-2 px-2.5">
           {/* Left: Exit Button */}
@@ -1019,7 +798,7 @@ export function QuestionSession({
             <X aria-hidden="true" className="h-5 w-5" />
           </button>
 
-          {/* Center: Sleek Progress Bar + Optional Sprint/Mock Clock */}
+          {/* Center: Sleek Progress Bar + Optional Sprint Clock */}
           <div className="min-w-0 flex-1 px-1">
             <div className="flex items-center justify-between gap-2 font-mono text-xs">
               <span className="truncate font-semibold text-secondary">
@@ -1032,9 +811,7 @@ export function QuestionSession({
                 <span
                   className={`inline-flex shrink-0 items-center gap-1 ${
                     clockWarning
-                      ? mode === 'mock'
-                        ? 'font-semibold text-danger'
-                        : 'font-semibold text-accent'
+                      ? 'font-semibold text-accent'
                       : 'text-muted-foreground'
                   }`}
                 >
@@ -1181,7 +958,9 @@ export function QuestionSession({
               <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium text-secondary hover:text-foreground">
                 <span className="truncate">
                   Scenario: {scenario.title}
-                  {question.variant === 'flipped' ? ' · Twist' : ''}
+                  {mode === 'flip' && question.variant === 'flipped'
+                    ? ' · Twist'
+                    : ''}
                 </span>
                 <ChevronDown
                   aria-hidden="true"
@@ -1192,6 +971,26 @@ export function QuestionSession({
                 {question.scenarioBrief}
               </p>
             </details>
+
+            {/* Code / Config / Trace Artifact Display — directly ABOVE stem, outside scenario brief */}
+            {question.artifact && (
+              <figure className="min-w-0">
+                <figcaption
+                  id={activeArtifactId}
+                  className="mb-1.5 font-mono text-xs font-semibold text-muted-foreground"
+                >
+                  {question.artifact.label}
+                </figcaption>
+                <pre
+                  role="region"
+                  aria-labelledby={activeArtifactId}
+                  tabIndex={0}
+                  className="max-w-full overflow-x-auto rounded-xl border border-border-subtle bg-surface p-3.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground"
+                >
+                  <code>{question.artifact.code}</code>
+                </pre>
+              </figure>
+            )}
 
             {/* Question Stem */}
             <div>
@@ -1305,28 +1104,49 @@ export function QuestionSession({
           /* ================= POST-ANSWER DEBRIEF BODY ================= */
           <div>
             {/* 1. Verdict + Key Rule Flat on Canvas */}
-            <section className="pb-4">
-              <h1
-                ref={verdictHeadingRef}
-                tabIndex={-1}
-                className={`text-xl font-bold outline-none ${
-                  evaluation.isCorrect
-                    ? 'text-success'
+            <section className="space-y-3 pb-4">
+              <div>
+                <h1
+                  ref={verdictHeadingRef}
+                  tabIndex={-1}
+                  className={`text-xl font-bold outline-none ${
+                    evaluation.isCorrect
+                      ? 'text-success'
+                      : hasPartialMultiMatch
+                        ? 'text-accent'
+                        : 'text-danger'
+                  }`}
+                >
+                  {evaluation.isCorrect
+                    ? '✓ Correct'
                     : hasPartialMultiMatch
-                      ? 'text-accent'
-                      : 'text-danger'
-                }`}
-              >
-                {evaluation.isCorrect
-                  ? '✓ Correct'
-                  : hasPartialMultiMatch
-                    ? `Almost — ${correctLettersJoined}`
-                    : `✕ Not quite — it's ${correctLettersJoined}`}
-              </h1>
+                      ? `Almost — ${correctLettersJoined}`
+                      : `✕ Not quite — it's ${correctLettersJoined}`}
+                </h1>
 
-              <p className="mt-2 text-base leading-relaxed text-secondary">
-                {question.decisiveConstraint}
-              </p>
+                <p className="mt-2 text-base leading-relaxed text-secondary">
+                  {question.decisiveConstraint}
+                </p>
+              </div>
+
+              {question.artifact && (
+                <figure className="min-w-0">
+                  <figcaption
+                    id={debriefArtifactId}
+                    className="mb-1.5 font-mono text-xs font-semibold text-muted-foreground"
+                  >
+                    {question.artifact.label}
+                  </figcaption>
+                  <pre
+                    role="region"
+                    aria-labelledby={debriefArtifactId}
+                    tabIndex={0}
+                    className="max-w-full overflow-x-auto rounded-xl border border-border-subtle bg-surface p-3.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground"
+                  >
+                    <code>{question.artifact.code}</code>
+                  </pre>
+                </figure>
+              )}
             </section>
 
             {/* 2. Why Each Option Wins or Fails (Sorted: Correct -> Wrong Pick -> Others) */}
@@ -1452,7 +1272,7 @@ export function QuestionSession({
                   <span>Scheduled for next session</span>
                 ) : markedGuessed ? (
                   <>
-                    <span>Back next session ·</span>
+                    <span>Back next session (counted as guessed) ·</span>
                     <button
                       type="button"
                       disabled={isSaving}
@@ -1508,7 +1328,7 @@ export function QuestionSession({
         </div>
       </div>
 
-      {/* Native Modal Dialog for Leave Practice Confirmation (Zero <div role="dialog">) */}
+      {/* Native Modal Dialog for Leave Practice Confirmation */}
       <dialog
         ref={leaveDialogRef}
         aria-labelledby={leaveDialogTitleId}

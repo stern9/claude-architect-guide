@@ -1,14 +1,18 @@
+import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   HelpCircle,
   Play,
   Settings,
   WifiOff,
 } from 'lucide-react';
-import { TRAP_LABELS } from '../types/content';
+import { TRAP_LABELS, type ExamDraft } from '../types/content';
 import { UI_COPY } from '../copy';
-import type { ReadinessSummary } from '../engine/readiness';
+import { getQuestionById } from '../data';
+import type { ReadinessSummary, ReadinessTier } from '../engine/readiness';
+import { formatTimer } from './formatters';
 
 interface TodayViewProps {
   isOnline: boolean;
@@ -16,8 +20,10 @@ interface TodayViewProps {
   unseenCount: number;
   tasksWithQuestions: number;
   readiness: ReadinessSummary;
+  examDraft: ExamDraft | null;
   starterHidden: boolean;
   swUpdateReady: boolean;
+  onResumeExam: () => void;
   onHideStarter: () => void;
   onApplySwUpdate: () => void;
   onOpenGuide: () => void;
@@ -28,14 +34,39 @@ interface TodayViewProps {
   onOpenReviewTraps: () => void;
 }
 
+function getReadinessTierBadge(tier: ReadinessTier): {
+  label: 'Ready (cold)' | 'Ready (retained)' | 'Building';
+  badgeClass: string;
+} {
+  switch (tier) {
+    case 'ready-cold':
+      return {
+        label: 'Ready (cold)',
+        badgeClass: 'border-success bg-surface-elevated text-success',
+      };
+    case 'ready-retained':
+      return {
+        label: 'Ready (retained)',
+        badgeClass: 'border-success bg-surface-elevated text-success',
+      };
+    case 'building':
+      return {
+        label: 'Building',
+        badgeClass: 'border-border-strong bg-surface-elevated text-secondary',
+      };
+  }
+}
+
 export function TodayView({
   isOnline,
   dueCount,
   unseenCount,
   tasksWithQuestions,
   readiness,
+  examDraft,
   starterHidden,
   swUpdateReady,
+  onResumeExam,
   onHideStarter,
   onApplySwUpdate,
   onOpenGuide,
@@ -45,12 +76,32 @@ export function TodayView({
   onOpenReviewDrift,
   onOpenReviewTraps,
 }: TodayViewProps) {
-  const firstTryScore =
-    readiness.unseenAttemptCount > 0
-      ? `${Math.round(readiness.unseenAccuracy * 100)}%`
-      : '—';
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
+  useEffect(() => {
+    if (!examDraft) return;
+    const sync = () => setNowMs(Date.now());
+    sync();
+    const interval = window.setInterval(sync, 1000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [examDraft]);
+
+  const tierBadge = getReadinessTierBadge(readiness.readinessTier);
   const topMiss = readiness.missFingerprint[0];
+
+  const draftAnsweredCount = examDraft
+    ? examDraft.questionIds.filter((id) => {
+        const q = getQuestionById(id);
+        return Boolean(q && (examDraft.answers[id]?.length ?? 0) === q.selectCount);
+      }).length
+    : 0;
+  const draftRemainingMs = examDraft
+    ? Math.max(0, Date.parse(examDraft.deadlineAt) - nowMs)
+    : 0;
 
   return (
     <div className="space-y-4 px-4 pt-safe pb-nav-clearance">
@@ -114,6 +165,42 @@ export function TodayView({
         </div>
       )}
 
+      {/* Resume Exam Prompt when examDraft exists */}
+      {examDraft && (
+        <section
+          aria-label="Resume active exam"
+          className="space-y-3 rounded-2xl border border-accent bg-surface p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold tracking-wide text-accent uppercase">
+              {examDraft.mode === 'checkpoint'
+                ? 'Cold Checkpoint in progress'
+                : 'Exam Simulation in progress'}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
+              <Clock aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
+              <span>{formatTimer(draftRemainingMs)} left</span>
+            </span>
+          </div>
+
+          <p className="text-sm leading-relaxed text-secondary">
+            <span className="font-mono font-semibold text-foreground">
+              {draftAnsweredCount}/{examDraft.questionIds.length}
+            </span>{' '}
+            answered. Resume where you left off before the deadline expires.
+          </p>
+
+          <button
+            type="button"
+            onClick={onResumeExam}
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
+          >
+            <Play aria-hidden="true" className="h-4 w-4 fill-current" />
+            <span>Resume Exam</span>
+          </button>
+        </section>
+      )}
+
       {/* Collapsible Starter Card */}
       {!starterHidden && (
         <details open className="group border-y border-border-subtle py-2.5">
@@ -173,7 +260,7 @@ export function TodayView({
         </button>
       </section>
 
-      {/* Flat Progress Summary + Worth Reviewing Rows */}
+      {/* Flat Progress Summary (with Readiness Tier Badge) + Worth Reviewing Rows */}
       <div className="divide-y divide-border-subtle border-y border-border-subtle">
         <button
           type="button"
@@ -181,16 +268,24 @@ export function TodayView({
           className="flex min-h-14 w-full items-center justify-between gap-3 py-3.5 text-left transition-colors hover:bg-surface/60"
         >
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-foreground">
-              Your progress
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">
+                Exam Readiness
+              </span>
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tierBadge.badgeClass}`}
+              >
+                {tierBadge.label}
+              </span>
+            </div>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              First-try score{' '}
+              Recent first-try{' '}
               <span className="font-mono font-semibold text-foreground">
-                {firstTryScore}
+                {readiness.last50FirstExposures.correct}/
+                {readiness.last50FirstExposures.count}
               </span>{' '}
-              · Lessons read ({readiness.completedBriefCount}/30) · Topics
-              practiced ({readiness.coveredTasks}/{tasksWithQuestions})
+              · Topics practiced ({readiness.coveredTasks}/{tasksWithQuestions})
+              · Lessons read ({readiness.completedBriefCount}/30)
             </p>
           </div>
           <ChevronRight

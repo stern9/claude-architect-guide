@@ -1,8 +1,12 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { TRAP_LABELS, type TrapCategory } from '../types/content';
+import {
+  TRAP_LABELS,
+  type QuestionItem,
+  type TrapCategory,
+} from '../types/content';
 import { UI_COPY } from '../copy';
-import { ALL_QUESTIONS, DRIFT_CARDS } from '../data';
+import { DRIFT_CARDS } from '../data';
 import type { MissFingerprintEntry } from '../engine/readiness';
 import { CitationList } from './CitationList';
 
@@ -11,6 +15,7 @@ export type ReviewSubTab = 'drift' | 'traps';
 interface DriftTrapsViewProps {
   subTab: ReviewSubTab;
   onSubTabChange: (subTab: ReviewSubTab) => void;
+  practiceQuestions: QuestionItem[];
   missFingerprint: MissFingerprintEntry[];
   onOpenTaskId: (taskId: string) => void;
   onDrillTrap: (trap: TrapCategory) => void;
@@ -44,6 +49,7 @@ const REVIEW_TABS: readonly { id: ReviewSubTab; label: string }[] = [
 export function DriftTrapsView({
   subTab,
   onSubTabChange,
+  practiceQuestions,
   missFingerprint,
   onOpenTaskId,
   onDrillTrap,
@@ -99,7 +105,7 @@ export function DriftTrapsView({
         </p>
       </header>
 
-      {/* Accessible 2-Segment Switcher (Unified Accent Color — Zero Rainbow) */}
+      {/* Accessible 2-Segment Switcher */}
       <div
         role="tablist"
         aria-label="Review sections"
@@ -216,7 +222,7 @@ export function DriftTrapsView({
             {orderedTraps.map((trapKey) => {
               const meta = TRAP_LABELS[trapKey];
               const fp = fingerprintByTrap.get(trapKey);
-              const matchingCount = ALL_QUESTIONS.filter(
+              const matchingCount = practiceQuestions.filter(
                 (q) =>
                   q.primaryTrap === trapKey ||
                   q.options.some((o) => o.trapIfWrong === trapKey),

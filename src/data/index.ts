@@ -26,6 +26,10 @@ import {
   SCENARIO_PLAYBOOKS_2_5_6,
 } from './domains-3-4-5-expansion';
 
+import { V2_PRACTICE_D1_D2 } from './v2-practice-d1-d2';
+import { V2_PRACTICE_D3_D5 } from './v2-practice-d3-d5';
+import { V2_SEALED_CHECKPOINT } from './v2-sealed-checkpoint';
+
 const ALL_DEEP_DIVES = {
   ...DOMAIN_1_2_DEEP_DIVES,
   ...DOMAIN_3_4_5_DEEP_DIVES,
@@ -44,11 +48,35 @@ export const ALL_FLIP_PAIRS: FlipPair[] = [
   ...DOMAIN_3_4_5_FLIP_PAIRS,
 ];
 
-export const ALL_QUESTIONS: QuestionItem[] = [
+export const BASE_PRACTICE_QUESTIONS: QuestionItem[] = [
   ...ALL_FLIP_PAIRS.flatMap((pair) => [pair.base, pair.flipped]),
   ...DOMAIN_1_2_EXTRA_QUESTIONS,
   ...DOMAIN_3_4_5_EXTRA_QUESTIONS,
 ];
+
+export const PRACTICE_QUESTIONS: QuestionItem[] = [
+  ...BASE_PRACTICE_QUESTIONS,
+  ...V2_PRACTICE_D1_D2,
+  ...V2_PRACTICE_D3_D5,
+].map((question) => ({ ...question, pool: 'practice' }));
+
+export const SEALED_QUESTIONS: QuestionItem[] = V2_SEALED_CHECKPOINT.map(
+  (question) => ({ ...question, pool: 'sealed' }),
+);
+
+export const ALL_QUESTIONS: QuestionItem[] = [...PRACTICE_QUESTIONS, ...SEALED_QUESTIONS];
+
+export const QUESTIONS_BY_ID: ReadonlyMap<string, QuestionItem> = new Map(
+  ALL_QUESTIONS.map((question) => [question.id, question]),
+);
+
+export function practicePool({ checkpointReleased }: { checkpointReleased?: boolean }): QuestionItem[] {
+  return checkpointReleased ? [...PRACTICE_QUESTIONS, ...SEALED_QUESTIONS] : PRACTICE_QUESTIONS;
+}
+
+export function getQuestionById(id: string): QuestionItem | undefined {
+  return QUESTIONS_BY_ID.get(id);
+}
 
 export const ALL_SCENARIO_PLAYBOOKS: ScenarioPlaybook[] = [
   ...SCENARIO_PLAYBOOKS_1_3_4,

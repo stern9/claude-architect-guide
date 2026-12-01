@@ -331,7 +331,7 @@ export const DOMAIN_3_4_5_BRIEFS: TaskBrief[] = [
     },
     driftStatus: 'drift',
     driftNote:
-      'DRIFT-02 and DRIFT-03: allowed-tools now pre-approves rather than restricts, and custom commands have been merged into skills.',
+      'DRIFT-02 and DRIFT-03: allowed-tools now pre-approves rather than restricts, and custom commands have been merged into skills. Also, Exam Guide v1.1 describes argument-hint as prompting developers for required parameters when invoked without arguments, whereas live Claude Code shows it as an autocomplete hint.',
     citations: [C.guideFork, C.skillsFork, C.skillsAllowedTools, C.skillsMerged],
   },
   {
@@ -544,7 +544,7 @@ export const DOMAIN_3_4_5_BRIEFS: TaskBrief[] = [
     keyMechanics: [
       'Define the JSON schema as the tool input parameters, then read the extracted data from the tool_use block in the response.',
       'Exam tool_choice: auto may reply in text; any must call some tool; a named tool forces that one.',
-      'Live drift: several Claude 5.x models return 400 for any or forced; use auto plus strict, or output_config.format.',
+      'Live drift (DRIFT-04): Fable 5.1/5.2, Mythos 5.1/5.2, Opus 5.5, Sonnet 5.5 and manual extended thinking return 400 for any or forced (Opus 5 and Haiku 5.5 still accept it); use auto plus strict, or output_config.format.',
       'Make fields nullable when the source may not contain them.',
       'Use enums with "unclear" and "other" plus a detail string.',
       'State normalization rules in the prompt, such as date and currency formats.',
@@ -567,7 +567,7 @@ export const DOMAIN_3_4_5_BRIEFS: TaskBrief[] = [
     },
     driftStatus: 'drift',
     driftNote:
-      'DRIFT-04 and DRIFT-05: forced tool_choice fails on several newer models, and live docs add output_config.format JSON outputs.',
+      'DRIFT-04 and DRIFT-05: forced tool_choice returns 400 on the models listed in DRIFT-04 (and with manual extended thinking), and live docs add output_config.format JSON outputs.',
     citations: [C.guideSemantic, C.structuredJson, C.forcedTool400],
   },
   {
@@ -803,6 +803,8 @@ export const DOMAIN_3_4_5_BRIEFS: TaskBrief[] = [
       'Delegate narrow investigations to subagents and keep only their summaries.',
       'Use /compact when verbose discovery output has filled the context.',
       'Export a state manifest (done, pending, findings) that a resumed session loads.',
+      'Degradation shows up as inconsistent answers and "typical patterns" in place of the specific classes found earlier; act before it sets in.',
+      'Summarize one phase, then inject that summary into the initial context of the next phase’s subagents.',
     ],
     antiPatterns: [
       {
@@ -971,7 +973,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       scenarioId: 'code-generation-claude-code',
       selectCount: 1,
       scenarioBrief:
-        'A developer new to the team clones the same monorepo. Claude Code ignores the team’s commit and error-handling conventions for them, although it follows them for the lead, who wrote those lines in ~/.claude/CLAUDE.md months ago.',
+        'A developer new to a logistics team clones the team’s monorepo. Claude Code ignores the team’s commit and error-handling conventions for them, although it follows them for the lead, who wrote those lines in ~/.claude/CLAUDE.md months ago.',
       stem: 'Which change fixes this for the new developer and everyone who joins later?',
       decisiveConstraint: 'Team-wide instructions currently live in one person’s user-level file.',
       options: [
@@ -1074,7 +1076,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       scenarioId: 'code-generation-claude-code',
       selectCount: 1,
       scenarioBrief:
-        'In the same product, appointmentLabel() crashes when a patient has no preferred name. The stack trace points to one line, and an existing unit test for that case is failing in the suite.',
+        'In a clinic scheduling product, appointmentLabel() crashes when a patient has no preferred name. The stack trace points to one line, and an existing unit test for that case is failing in the suite.',
       stem: 'Which approach fits this task?',
       decisiveConstraint:
         'The cause, location and success check are all known and the change is local.',
@@ -1179,7 +1181,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       scenarioId: 'developer-productivity-tooling',
       selectCount: 1,
       scenarioBrief:
-        'The same team wants every developer who clones the repository to get an MCP server for their issue tracker. Each person authenticates with their own access token, and no token may ever be committed.',
+        'A platform team wants every developer who clones its repository to get an MCP server for the team’s issue tracker. Each person authenticates with their own access token, and no token may ever be committed.',
       stem: 'How should the server be configured?',
       decisiveConstraint: 'Configuration must be shared by the repo while secrets stay local.',
       options: [
@@ -1267,9 +1269,9 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
         },
       ],
       primaryTrap: 'silent-suppression-context-loss',
-      driftStatus: 'aligned',
+      driftStatus: 'drift',
       driftNote:
-        'On macOS and Linux, current Claude Code searches with grep and find through Bash unless Grep and Glob are enabled.',
+        'DRIFT-07: on macOS, Linux and WSL, current Claude Code omits standalone Grep and Glob by default and searches with grep and find through Bash. The exam answer still names Grep for contents.',
       citations: [C.guideGrep],
     },
     flipped: {
@@ -1284,7 +1286,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       selectCount: 2,
       scenarioBrief:
         'Claude tries to Edit a large service configuration file, replacing "timeout_seconds: 30" with 90. The edit fails because that exact line appears four times. Only the payments service block may change.',
-      stem: 'Which TWO approaches reliably change only the payments setting? (Select 2)',
+      stem: 'Which TWO approaches reliably change only the payments setting?',
       decisiveConstraint: 'Exactly one of four identical lines may be modified.',
       options: [
         {
@@ -1322,7 +1324,9 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
         },
       ],
       primaryTrap: 'wrong-layer-or-scope',
-      driftStatus: 'aligned',
+      driftStatus: 'drift',
+      driftNote:
+        'DRIFT-07: current Edit also supports replace_all, and Grep/Glob are off by default on macOS, Linux and WSL. Option C is still wrong because replace_all changes all four lines.',
       citations: [C.guideEditFallback, C.editUnique],
     },
   },
@@ -1391,7 +1395,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       scenarioId: 'claude-code-ci-cd',
       selectCount: 1,
       scenarioBrief:
-        'The headless review now posts structured inline comments. Each new commit on a pull request triggers it again, and the same findings are reposted, often reworded and on shifted line numbers.',
+        'A CI job runs Claude Code in headless mode and posts structured inline review comments on each pull request. Every new commit on a pull request triggers the job again, and the same findings are reposted, often reworded and on shifted line numbers.',
       stem: 'What is the best way to stop duplicate comments while still catching unresolved problems?',
       decisiveConstraint:
         'Each run lacks knowledge of prior findings but must still report ones not yet fixed.',
@@ -1496,7 +1500,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       scenarioId: 'claude-code-ci-cd',
       selectCount: 1,
       scenarioBrief:
-        'An independent reviewer now runs in CI, but developers dismiss most comments as naming or style preferences. Its prompt already says "be conservative and only flag high-confidence bugs", and trust is falling.',
+        'A CI pipeline runs a separate Claude reviewer instance on every pull request, but developers dismiss most of its comments as naming or style preferences. Its prompt already says "be conservative and only flag high-confidence bugs", and trust in the reviewer is falling.',
       stem: 'What should the team change first?',
       decisiveConstraint: 'The prompt never defines which issue categories count.',
       options: [
@@ -1593,12 +1597,12 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       variant: 'flipped',
       flippedFactSummary:
         'A buyer is now blocked at checkout and the extraction must answer within 15 seconds.',
-      taskId: '4.3',
+      taskId: '4.5',
       domainId: 'prompt-engineering-structured-output',
       scenarioId: 'structured-data-extraction',
       selectCount: 1,
       scenarioBrief:
-        'The same extraction now gates an interactive checkout. A buyer uploads a purchase order and waits while its fields are validated, with a 15-second service target for the response.',
+        'A wholesaler’s checkout page extracts and validates fields from a purchase order that a buyer has just uploaded. The buyer waits on the page for the result, and the service target for the response is 15 seconds.',
       stem: 'How should this path be implemented?',
       decisiveConstraint: 'A user is blocked and the response target is 15 seconds.',
       options: [
@@ -1633,7 +1637,7 @@ export const DOMAIN_3_4_5_FLIP_PAIRS: FlipPair[] = [
       primaryTrap: 'uncalibrated-proxy-or-metric',
       driftStatus: 'drift',
       driftNote:
-        'The guide would force the tool with tool_choice; several newer models reject that, so use auto with a strict tool or output_config.format.',
+        'Task 4.5 itself matches live docs: batches can take up to 24 hours, so a blocking 15-second path must be synchronous. In option C, do not force the tool with tool_choice on models that reject it (DRIFT-04); use auto with a strict tool or output_config.format (DRIFT-05).',
       citations: [C.guideBatch, C.batch, C.forcedTool400],
     },
   },
@@ -1824,9 +1828,9 @@ export const DRIFT_CARDS: DriftCard[] = [
     examGuideAnswer:
       'Tested as standard reliable control to guarantee tool invocation / structured output (auto, any, {"type":"tool","name":"..."}).',
     liveDocsToday:
-      'Newer Claude 5.x models (Opus 5.5, Sonnet 5.5, Fable 5.2, Mythos 5.x) return HTTP 400 (Forced tool use not supported) for any or forced tool selection.',
+      'Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1 return HTTP 400 (Forced tool use not supported) for any or forced tool selection, and so does manual extended thinking (thinking: {type: "enabled"}) on any model. Opus 5 and Haiku 5.5 still accept it.',
     examTakeaway:
-      'Know auto vs any vs named tool for the exam. In production check model support first; not every model rejects forced use.',
+      'Know auto vs any vs named tool for the exam. In production check model support and thinking mode first; not every model rejects forced use.',
     citations: [
       guide(
         'Task Statement 4.3',
@@ -1873,7 +1877,7 @@ export const LAPTOP_LABS: LaptopLab[] = [
     steps: [
       'Define stub tools get_customer, lookup_order, process_refund and escalate_to_human, with descriptions stating inputs, boundaries and when not to use each.',
       'Write the loop: while stop_reason is "tool_use", run the tools and return matching tool_result blocks; finish on "end_turn". Add a safety turn limit as a backstop only.',
-      'Return failures with is_error: true plus errorCategory, isRetryable and a readable message; make lookup_order time out once.',
+      'Return failures with errorCategory, isRetryable and a readable message; make lookup_order time out once. In the Messages API loop, flag the tool_result block with is_error: true. In an MCP server, the equivalent CallToolResult field is isError: true with a content array.',
       'Run the deliberate failure with the prompt-only rule and save the full message trace.',
       'Add a code gate (or PreToolUse hook) that denies process_refund without a verified customer ID or above 500, and points to escalate_to_human.',
       'Add a case-facts block with order ID, amount and status, and trim lookup_order output to those fields before it enters history.',
@@ -1893,20 +1897,20 @@ export const LAPTOP_LABS: LaptopLab[] = [
       'Write a Terraform rule with paths: ["terraform/*.tf"], then ask Claude to edit services/api/infra/main.tf. The rule never loads and the convention is ignored. Fix the glob to **/*.tf and compare in a new session.',
     steps: [
       'In a new git repo, add a project CLAUDE.md with one @docs/testing.md import and a subfolder CLAUDE.md that adds one rule; open /memory and check which files appear.',
-      'Add .claude/rules/terraform.md and tests.md with paths: frontmatter, create matching files in two distant folders, and watch what loads using /context.',
+      'Add .claude/rules/terraform.md and tests.md with paths: frontmatter, create matching files in two distant folders, and watch what loads using /context all.',
       'Run the deliberate glob failure, then fix it.',
-      'Create .claude/skills/audit/SKILL.md with context: fork, allowed-tools: Read Grep Glob and an argument-hint; have it also write a notes file to see whether the field blocks Write.',
+      'Create .claude/skills/audit/SKILL.md with context: fork, allowed-tools: Read Grep Glob and an argument-hint; have it also write a notes file to see whether the field blocks Write (it should not; see DRIFT-02).',
       'Compare plan mode with direct execution on one multi-file rename and one single-line bug fix.',
       'Run claude -p with --output-format json and --json-schema on a diff with a planted bug; run it again, passing the first findings back in.',
     ],
     whatToVerify:
-      'Parent and subfolder instructions both apply; each rule loads only for matching files; skill search output stays out of your main chat; the second CI run reports only new or still-unfixed issues from structured_output.',
+      'Parent and subfolder instructions both apply; each rule loads only for matching files; skill search output stays out of your main chat; allowed-tools pre-approves Read, Grep and Glob but does not block Write, which still prompts or runs under normal permissions (matching DRIFT-02, where disallowed-tools or deny rules do the restricting); the second CI run reports only new or still-unfixed issues from structured_output.',
   },
   {
     id: 'lab-3-extraction-batch',
     number: 3,
     title: 'Structured extraction, retry and batch SLA',
-    domains: ['prompt-engineering-structured-output'],
+    domains: ['prompt-engineering-structured-output', 'context-management-reliability'],
     scenarioId: 'structured-data-extraction',
     estimatedMinutes: 75,
     goal: 'Extract invoice fields into a schema, repair what is repairable, and plan a batch run that meets a 30-hour SLA.',

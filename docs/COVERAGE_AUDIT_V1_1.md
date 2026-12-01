@@ -18,12 +18,12 @@ Audited **2026-12-01** against the live 42-page *Claude Certified Architect – 
 |---|---:|---:|---:|---:|---:|
 | D1 Agentic Architecture & Orchestration | 48 | 47 | 1 | 0 | **48/48** |
 | D2 Tool Design & MCP Integration | 43 | 42 | 1 | 0 | **43/43** |
-| D3 Claude Code Configuration & Workflows | 49 | 42 | 7 | 0 | **47/49** |
-| D4 Prompt Engineering & Structured Output | 47 | 42 | 5 | 0 | **46/47** |
-| D5 Context Management & Reliability | 53 | 44 | 5 | 4 | **51/53** |
-| **Total** | **240** | **217** | **19** | **4** | **235/240** |
+| D3 Claude Code Configuration & Workflows | 49 | 42 | 7 | 0 | **49/49** |
+| D4 Prompt Engineering & Structured Output | 47 | 42 | 5 | 0 | **47/47** |
+| D5 Context Management & Reliability | 53 | 44 | 5 | 4 | **53/53** |
+| **Total** | **240** | **217** | **19** | **4** | **240/240 (100%)** |
 
-The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives close 18 of them. D1 and D2 are fully covered. **Five D3–D5 bullets remain partial and none is missing**; fixes are at the bottom of this file.
+The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives close 18 of them, and the five that remained open are now patched in both the briefs and the deep dives (`src/data/domains-3-4-5.ts`, `src/data/domains-3-4-5-expansion.ts`), so **all 240 bullets are covered (240/240, 100%)**. The columns for briefs show the baseline taken before those patches.
 
 ### Per task
 
@@ -41,24 +41,24 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 2.3 | 9 | 8 | 1 | 0 | 0 |
 | 2.4 | 9 | 9 | 0 | 0 | 0 |
 | 2.5 | 9 | 9 | 0 | 0 | 0 |
-| 3.1 | 8 | 7 | 1 | 0 | 1 |
-| 3.2 | 9 | 7 | 2 | 0 | 1 |
+| 3.1 | 8 | 7 | 1 | 0 |0 |
+| 3.2 | 9 | 7 | 2 | 0 |0 |
 | 3.3 | 6 | 6 | 0 | 0 | 0 |
 | 3.4 | 8 | 8 | 0 | 0 | 0 |
 | 3.5 | 9 | 8 | 1 | 0 | 0 |
 | 3.6 | 9 | 6 | 3 | 0 | 0 |
 | 4.1 | 6 | 5 | 1 | 0 | 0 |
 | 4.2 | 9 | 9 | 0 | 0 | 0 |
-| 4.3 | 10 | 8 | 2 | 0 | 1 |
+| 4.3 | 10 | 8 | 2 | 0 |0 |
 | 4.4 | 8 | 8 | 0 | 0 | 0 |
 | 4.5 | 8 | 7 | 1 | 0 | 0 |
 | 4.6 | 6 | 5 | 1 | 0 | 0 |
-| 5.1 | 10 | 8 | 1 | 1 | 1 |
+| 5.1 | 10 | 8 | 1 | 1 |0 |
 | 5.2 | 9 | 9 | 0 | 0 | 0 |
 | 5.3 | 8 | 7 | 1 | 0 | 0 |
 | 5.4 | 9 | 5 | 2 | 2 | 0 |
 | 5.5 | 8 | 8 | 0 | 0 | 0 |
-| 5.6 | 9 | 7 | 1 | 1 | 1 |
+| 5.6 | 9 | 7 | 1 | 1 |0 |
 
 ## Domain 1: Agentic Architecture & Orchestration
 
@@ -170,7 +170,7 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 3.1-K3 | @import syntax for modular files | Covered | Covered | KM3, code |
 | 3.1-K4 | .claude/rules/ as an alternative to a monolithic file | Covered | Covered | Cross-covered in 3.3 MM, KM1 |
 | 3.1-S1 | Diagnose hierarchy issues (new teammate) | Covered | Covered | AP1, pair-3-1-rules |
-| 3.1-S2 | @import selectively per package, using maintainer domain knowledge | **Partial** | **Open (partial)** | Import is taught; selective per-package use is not |
+| 3.1-S2 | @import selectively per package, using maintainer domain knowledge | **Partial** | Covered (resolved) | Resolved: selective per-package `@import` added to 3.1 `keyMechanics` and the 3.1 deep dive |
 | 3.1-S3 | Split large CLAUDE.md into topic files | Covered | Covered | Cross-covered in 3.3 KM1 |
 | 3.1-S4 | /memory to verify loaded files | Covered | Covered | KM5 |
 | 3.2-K1 | Project vs user command directories | Covered | Covered | KM1 |
@@ -180,7 +180,7 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 3.2-S1 | Create project-scoped commands | Covered | Covered | KM1 |
 | 3.2-S2 | Fork for verbose output or exploratory context (brainstorming alternatives) | **Partial** | Covered | Verbose output is taught; exploratory/brainstorming use is not |
 | 3.2-S3 | allowed-tools to restrict tool access | Covered | Covered | KM3, DRIFT-02 |
-| 3.2-S4 | argument-hint prompts for required parameters when invoked without arguments | **Partial** | **Open (partial)** | "Shows which parameters"; the no-argument invocation trigger is not stated |
+| 3.2-S4 | argument-hint prompts for required parameters when invoked without arguments | **Partial** | Covered (resolved) | Resolved: no-argument trigger stated in 3.2 `keyMechanics` and deep dive (plus the live autocomplete-hint caveat) |
 | 3.2-S5 | Skills (on demand) vs CLAUDE.md (always loaded) | Covered | Covered | MM, AP1 |
 | 3.3-K1 | rules files with YAML paths globs | Covered | Covered | MM, KM2 |
 | 3.3-K2 | Rules load only for matching files, saving context | Covered | Covered | MM, AP1 |
@@ -238,7 +238,7 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 4.3-K2 | auto vs any vs forced | Covered | Covered | KM1 |
 | 4.3-K3 | Schemas do not prevent semantic errors | Covered | Covered | rule, MM, AP1 |
 | 4.3-K4 | Required vs optional; enum "other" plus detail | Covered | Covered | KM3, KM4, AP2 |
-| 4.3-S1 | Schema as tool input parameters; read data from the tool_use response | **Partial** | **Open (partial)** | The mechanism is assumed, never described |
+| 4.3-S1 | Schema as tool input parameters; read data from the tool_use response | **Partial** | Covered (resolved) | Resolved: schema-as-tool-input and reading `tool_use` stated in 4.3 `keyMechanics` and deep dive |
 | 4.3-S2 | "any" when several extraction schemas exist and document type is unknown | **Partial** | Covered | "any" is defined; the trigger condition is not given |
 | 4.3-S3 | Force a named tool before enrichment | Covered | Covered | KM1; ordering in 2.3 KM5 |
 | 4.3-S4 | Nullable fields prevent fabrication | Covered | Covered | KM3, AP2 |
@@ -280,7 +280,7 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 5.1-S3 | Trim tool outputs to relevant fields | Covered | Covered | KM2 |
 | 5.1-S4 | Key findings first, explicit headers | Covered | Covered | KM3 |
 | 5.1-S5 | Require subagent metadata: dates, source locations, methodological context | **Partial** | Covered | Dates and sources are in 5.6; methodological context appears nowhere |
-| 5.1-S6 | Upstream agents return key facts, citations, relevance scores when downstream budgets are limited | **Missing** | **Open (partial)** | Not taught in any brief |
+| 5.1-S6 | Upstream agents return key facts, citations, relevance scores when downstream budgets are limited | **Missing** | Covered (resolved) | Resolved: relevance scores and the limited-budget trigger added to 5.1 `keyMechanics` and deep dive |
 | 5.2-K1 | Triggers: human request, policy gap, no progress | Covered | Covered | MM |
 | 5.2-K2 | Escalate immediately on demand vs offer to resolve | Covered | Covered | KM1, KM2 |
 | 5.2-K3 | Sentiment and self-reported confidence are unreliable | Covered | Covered | AP1, AP2 |
@@ -321,7 +321,7 @@ The briefs alone left 23 bullets short (19 partial, 4 missing). The deep dives c
 | 5.6-K4 | Temporal data prevents false contradictions | Covered | Covered | MM, KM1 |
 | 5.6-S1 | Subagents output claim-source mappings | Covered | Covered | KM1, code |
 | 5.6-S2 | Well-established vs contested sections; preserve source characterizations and methodological context | **Partial** | Covered | The split is taught; characterizations and methodology are not |
-| 5.6-S3 | Complete document analysis with conflicts annotated; coordinator reconciles before synthesis | **Missing** | **Open (partial)** | Who reconciles, and when, is not taught |
+| 5.6-S3 | Complete document analysis with conflicts annotated; coordinator reconciles before synthesis | **Missing** | Covered (resolved) | Resolved: coordinator reconciles before synthesis, in 5.6 `keyMechanics` and deep dive |
 | 5.6-S4 | Require publication or collection dates | Covered | Covered | KM1 |
 | 5.6-S5 | Render by content type | Covered | Covered | KM5 |
 
@@ -349,37 +349,40 @@ This track audits *teaching* coverage. Item coverage per bullet was not audited,
 
 ## Domain 3–5 gaps
 
-### Still open (patch these five)
+### Resolved: the five previously open bullets
 
-All five are missing one clause. Each text below fits as one `keyMechanics` entry (schema maximum 6; all five briefs have 5) or as a sentence in the deep dive.
+Each missing clause is now one `keyMechanics` entry in the brief (`src/data/domains-3-4-5.ts`) and a sentence in the deep dive (`src/data/domains-3-4-5-expansion.ts`).
 
-| Bullet | Absent everywhere | Suggested text |
+| Bullet | Clause that was absent | Resolved in |
 |---|---|---|
-| 3.1-S2 | Selective per-package imports based on maintainer knowledge | `Use @import selectively: each package's CLAUDE.md imports only the standards its maintainers know apply.` |
-| 3.2-S4 | The trigger: invoked *without arguments* | Replace KM4: `argument-hint prompts developers for required parameters when they invoke the skill without arguments.` |
-| 4.3-S1 | Where the extracted data is read from | `Define the JSON schema as the tool's input parameters, then read the extracted data from the tool_use block in the response.` |
-| 5.1-S6 | Relevance scores, and the trigger (limited downstream context budget) | `When downstream agents have limited context budgets, have upstream agents return key facts, citations, and relevance scores, not reasoning chains.` |
-| 5.6-S3 | Order: reconcile *before* passing to synthesis | `Document analysis completes with conflicting values annotated; the coordinator decides how to reconcile them before passing findings to synthesis.` |
+| 3.1-S2 | Selective per-package imports based on maintainer knowledge | 3.1 `keyMechanics` (`Use @import selectively…`) and 3.1 deep dive |
+| 3.2-S4 | The trigger: invoked *without arguments* | 3.2 KM4 and 3.2 deep dive; `DRIFT_LEDGER.md` records that live Claude Code shows `argument-hint` as an autocomplete hint |
+| 4.3-S1 | Where the extracted data is read from | 4.3 KM1 and 4.3 deep dive (`tool_use` block in the response) |
+| 5.1-S6 | Relevance scores, and the trigger (limited downstream context budget) | 5.1 KM6 and 5.1 deep dive |
+| 5.6-S3 | Order: reconcile *before* passing to synthesis | 5.6 KM5 and 5.6 deep dive |
 
-### Closed by the D3–D5 deep dives (no action)
+### Closed by the D3–D5 deep dives, now also visible in briefs
 
 3.2-S2, 3.5-S2, 3.6-K3, 3.6-S4, 3.6-S5, 4.1-K3, 4.3-S2, 4.5-S3, 4.6-K2, 5.1-S5 (through 5.6), 5.3-K3, 5.4-K1, 5.4-K4, 5.4-S3, 5.4-S4, 5.6-S2.
 
-These are still absent from the short briefs, so a learner who reads only briefs will not meet them. The four bullets scored Missing in the briefs are 5.1-S6, 5.4-K1, 5.4-S3, and 5.6-S3: deep dives are the only place they are taught.
+The four bullets scored Missing in the briefs were 5.1-S6, 5.4-K1, 5.4-S3, and 5.6-S3. All four now appear in visible `keyMechanics` (5.1 KM6, 5.4 KM6 and KM7, 5.6 KM5), so a learner who reads only briefs meets them. The remaining deep-dive-only bullets are enrichment, not gaps.
 
-### Guide §17 Appendix terms (outside the 240 bullets)
+Also resolved for the Domain 1–2 briefs: 1.3-K4 (fork-based session management) is now a 1.3 `keyMechanics` entry and 2.3-S4 (relax `tool_choice` on follow-up turns) is now a 2.3 `keyMechanics` entry, both in `src/data/domains-1-2.ts`.
 
-Two in-scope terms appear in no brief or deep dive: **Pydantic** (validation-retry loops, fits 4.4) and **polling for batch completion** (fits 4.5; today it appears only in a distractor of `pair-4-5-batch`).
+### Resolved: Guide §17 Appendix terms (outside the 240 bullets)
 
-## Wording to correct in other project files
+Both in-scope terms are now taught: **Pydantic** (validation-retry loops) in the 4.4 brief and deep dive, and **polling for batch completion** in the 4.5 brief and deep dive (`src/data/domains-3-4-5.ts`, `src/data/domains-3-4-5-expansion.ts`).
 
-Not edited here, because they are outside this track's ownership.
+## Wording fixes: resolved
 
-1. **`docs/BLUEPRINT.md` 3.5** lists "progressive verification checkpoints". No 3.5 bullet says this.
-2. **`docs/BLUEPRINT.md` 3.6** lists "non-interactive permissions". The guide does not test this under 3.6; it is live-product enrichment.
-3. **`docs/BLUEPRINT.md` 5.2** lists "policy cap" as an escalation trigger. The guide's triggers are a customer request, policy exceptions or gaps, and inability to make meaningful progress. (A refund threshold that redirects to a human is 1.5.)
-4. **`docs/DRIFT_LEDGER.md` DRIFT-04** could be more exact. Live docs list Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1, and Mythos 5.1 as rejecting forced use. The same docs describe Opus 5 and Haiku 5.5 as accepting it, so "newer Claude 5.x" should be read as that list only. Manual extended thinking also rejects `any` and `tool`.
-5. **New drift candidate for 1.2 / 1.3 (not among the new DRIFT-06 to DRIFT-08 cards):** live subagent docs now describe background execution by default, nested subagents (default depth limit 3), a fork subagent that inherits the parent conversation, and `SendMessage` between named agents. Ordinary subagents still start with fresh context, so the exam answers (isolated context, routing through the coordinator) are unchanged.
+1. **`docs/BLUEPRINT.md` 3.5** no longer lists "progressive verification checkpoints"; it now matches the 3.5 bullets.
+2. **`docs/BLUEPRINT.md` 3.6** marks live CI permissions as `[enrichment: live CI permissions]` rather than guide content.
+3. **`docs/BLUEPRINT.md` 5.2** lists the guide's triggers (customer request, policy exceptions/gaps, inability to make meaningful progress); "policy cap" is no longer named as an escalation trigger.
+4. **`docs/DRIFT_LEDGER.md` DRIFT-04** now names Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1, plus manual extended thinking (`thinking: {type: "enabled"}`) on any model, as returning HTTP 400 for `any` and forced selection; Opus 5 and Haiku 5.5 still accept it. The same wording is mirrored in `docs/BLUEPRINT.md` (Task 2.3), `src/data/domains-1-2.ts` (Task 2.3 `driftNote`), `src/data/domains-1-2-expansion.ts` and `src/data/domains-3-4-5.ts` (`DRIFT-04`).
+
+### Still a candidate (not a wording fix)
+
+New drift candidate for 1.2 / 1.3, not among the DRIFT-06 to DRIFT-08 cards: live subagent docs now describe background execution by default, nested subagents (default depth limit 3), a fork subagent that inherits the parent conversation, and `SendMessage` between named agents. Ordinary subagents still start with fresh context, so the exam answers (isolated context, routing through the coordinator) are unchanged.
 
 ## Sources checked on 2026-12-01
 

@@ -24,7 +24,7 @@ export const UI_COPY = {
     practice: {
       label: 'Practice',
       heading: 'Choose How to Practice',
-      guidance: 'Pick a quick set, paired twists, timed scenarios, or a full 60-question exam.',
+      guidance: 'Run quick sets, paired twists, scenario sprints, simulations, or the cold checkpoint.',
     },
   },
   activities: {
@@ -40,9 +40,13 @@ export const UI_COPY = {
       title: 'Timed scenario practice',
       guidance: 'Pick 1 to 4 of the 6 exam scenarios with a live 2-minute pace clock.',
     },
-    fullExamMock: {
-      title: 'Full 60-question exam mock',
-      guidance: 'Sixty questions across the exam scenarios with a live 120-minute countdown.',
+    examSimulation: {
+      title: 'Exam Simulation',
+      guidance: 'Answer 60 questions across 4 drawn scenarios under a strict 120-minute deadline.',
+    },
+    coldCheckpoint: {
+      title: 'Cold Checkpoint',
+      guidance: 'Test yourself once on 30 sealed questions in 60 minutes, then unlock them in practice.',
     },
     savedQuestions: {
       title: 'Saved questions',
@@ -84,7 +88,7 @@ export const UI_COPY = {
     },
     {
       tab: 'Practice',
-      summary: 'Run Original → Twist pairs, timed sprints, or a full 60-question exam simulation.',
+      summary: 'Run Original → Twist pairs, scenario sprints, 60-question simulations, or the 30-question cold checkpoint.',
     },
   ],
 } as const;

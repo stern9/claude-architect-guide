@@ -145,7 +145,7 @@ export function TaskBriefSheet({
           </ul>
 
           {brief.codeSnippet && (
-            <figure className="pt-2">
+            <figure className="min-w-0 pt-2">
               <figcaption
                 id={codeCaptionId}
                 className="mb-1.5 font-mono text-xs font-semibold text-muted-foreground"
@@ -156,7 +156,7 @@ export function TaskBriefSheet({
                 role="region"
                 aria-labelledby={codeCaptionId}
                 tabIndex={0}
-                className="overflow-x-auto rounded-xl border border-border-subtle bg-surface p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground"
+                className="max-w-full overflow-x-auto rounded-xl border border-border-subtle bg-surface p-3.5 font-mono text-xs leading-relaxed whitespace-pre text-foreground"
               >
                 <code>{brief.codeSnippet.code}</code>
               </pre>
@@ -164,9 +164,51 @@ export function TaskBriefSheet({
           )}
         </section>
 
-        {/* Deep Dive & Worked Example (Collapsible when deepDive exists) */}
+        {/* Decision Checklist (Always Visible in BOTH Learn View and Mid-Session Overlay) */}
+        {brief.deepDive && brief.deepDive.decisionChecklist.length > 0 && (
+          <section className="space-y-2.5 py-5">
+            <h2 className="text-lg font-semibold text-foreground">
+              Decision checklist
+            </h2>
+            <ul className="list-disc space-y-1.5 pl-5 text-base leading-relaxed text-secondary">
+              {brief.deepDive.decisionChecklist.map((check, idx) => (
+                <li key={idx}>{check}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* Tempting Wrong Answers */}
+        <section className="py-5">
+          <h2 className="text-lg font-semibold text-foreground">
+            Tempting wrong answers
+          </h2>
+          <ul role="list" className="mt-3 divide-y divide-border-subtle">
+            {brief.antiPatterns.map((ap, idx) => {
+              const trap = TRAP_LABELS[ap.trap];
+              return (
+                <li key={idx} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+                  <p className="text-xs font-medium text-danger">
+                    {trap.label}
+                  </p>
+                  <p className="text-base font-semibold text-foreground">
+                    &ldquo;{ap.temptingChoice}&rdquo;
+                  </p>
+                  <p className="text-base leading-relaxed text-secondary">
+                    <strong className="font-semibold text-foreground">
+                      Why it fails:
+                    </strong>{' '}
+                    {ap.whyItFails}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* Deep Dive & Worked Example (Placed AFTER Tempting Wrong Answers; open in Learn, collapsed in overlay) */}
         {brief.deepDive && (
-          <details className="group py-4">
+          <details key={brief.id} open={!isOverlay} className="group py-4">
             <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-lg font-semibold text-foreground hover:text-accent">
               <span>Deep dive &amp; worked example</span>
               <ChevronDown
@@ -201,48 +243,9 @@ export function TaskBriefSheet({
                   {brief.deepDive.workedExample.why}
                 </p>
               </div>
-
-              <div className="border-t border-border-subtle pt-3">
-                <h3 className="text-base font-semibold text-foreground">
-                  Decision checklist
-                </h3>
-                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-base text-secondary">
-                  {brief.deepDive.decisionChecklist.map((check, idx) => (
-                    <li key={idx}>{check}</li>
-                  ))}
-                </ul>
-              </div>
             </div>
           </details>
         )}
-
-        {/* Tempting Wrong Answers */}
-        <section className="py-5">
-          <h2 className="text-lg font-semibold text-foreground">
-            Tempting wrong answers
-          </h2>
-          <ul role="list" className="mt-3 divide-y divide-border-subtle">
-            {brief.antiPatterns.map((ap, idx) => {
-              const trap = TRAP_LABELS[ap.trap];
-              return (
-                <li key={idx} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
-                  <p className="text-xs font-medium text-danger">
-                    {trap.label}
-                  </p>
-                  <p className="text-base font-semibold text-foreground">
-                    &ldquo;{ap.temptingChoice}&rdquo;
-                  </p>
-                  <p className="text-base leading-relaxed text-secondary">
-                    <strong className="font-semibold text-foreground">
-                      Why it fails:
-                    </strong>{' '}
-                    {ap.whyItFails}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
 
         {/* On the Exam vs. Live Docs */}
         {(Boolean(brief.driftNote) || relatedDriftCards.length > 0) && (

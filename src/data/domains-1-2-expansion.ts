@@ -308,7 +308,7 @@ export const DOMAIN_1_2_DEEP_DIVES: Record<string, TaskDeepDive> = {
   },
   '2.3': {
     explanation:
-      'Two levers are easy to confuse: which tools an agent has, and whether it must call one. For the first, scope by role. Giving an agent too many tools (the guide contrasts 18 with 4-5) makes selection less reliable, and agents misuse tools outside their specialization, such as a synthesis agent running web searches. Replace generic tools with constrained ones, for example load_document, which validates document URLs, in place of fetch_url. Allow a scoped cross-role tool such as verify_fact for a frequent need, and route complex cases through the coordinator. For the second lever, tool_choice "auto" may answer in text, "any" guarantees some tool call, and {"type": "tool", "name": "..."} forces one named tool. Force extract_metadata first, then process later steps in follow-up turns under normal choice. Drift: several Claude 5.x models, including Opus 5.5 and Sonnet 5.5, return HTTP 400 for "any" and forced selection.',
+      'Two levers are easy to confuse: which tools an agent has, and whether it must call one. For the first, scope by role. Giving an agent too many tools (the guide contrasts 18 with 4-5) makes selection less reliable, and agents misuse tools outside their specialization, such as a synthesis agent running web searches. Replace generic tools with constrained ones, for example load_document, which validates document URLs, in place of fetch_url. Allow a scoped cross-role tool such as verify_fact for a frequent need, and route complex cases through the coordinator. For the second lever, tool_choice "auto" may answer in text, "any" guarantees some tool call, and {"type": "tool", "name": "..."} forces one named tool. Force extract_metadata first, then process later steps in follow-up turns under normal choice. Drift: Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1, plus manual extended thinking on any model, return HTTP 400 for "any" and forced selection; Opus 5 and Haiku 5.5 still accept them.',
     workedExample: {
       title: 'Forced once, stuck forever',
       scenario:
@@ -1138,7 +1138,7 @@ export const DOMAIN_1_2_EXTRA_QUESTIONS: QuestionItem[] = [
     primaryTrap: 'prompt-as-guarantee',
     driftStatus: 'drift',
     driftNote:
-      'DRIFT-04: answer "any" on the exam. Several Claude 5.x models (including Opus 5.5 and Sonnet 5.5) return HTTP 400 for "any" and forced selection, so check model support before using it in production.',
+      'DRIFT-04: answer "any" on the exam. Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1 (and any model with manual extended thinking) return HTTP 400 for "any" and forced selection, while Opus 5 and Haiku 5.5 still accept them. Check model support before using it in production.',
     citations: [
       guide(
         '2.3',
@@ -1196,7 +1196,7 @@ export const DOMAIN_1_2_EXTRA_QUESTIONS: QuestionItem[] = [
     primaryTrap: 'convention-or-drift-confusion',
     driftStatus: 'drift',
     driftNote:
-      'DRIFT-04: forced selection is the exam answer. Several Claude 5.x models reject it with HTTP 400. There, call the manifest tool from your own code first, or gate the analysis tools until it has run.',
+      'DRIFT-04: forced selection is the exam answer. The models named in DRIFT-04 (and any model with manual extended thinking) reject it with HTTP 400. There, call the manifest tool from your own code first, or gate the analysis tools until it has run.',
     citations: [
       guide(
         '2.3',
@@ -1369,7 +1369,10 @@ export const DOMAIN_1_2_EXTRA_QUESTIONS: QuestionItem[] = [
         '1.7',
         'Choosing between session resumption (when prior context is mostly valid) and starting fresh with injected summaries (when prior tool results are stale)',
       ),
-      C.forkHistory,
+      guide(
+        '1.7',
+        'starting a new session with a structured summary is more reliable than resuming with stale tool results',
+      ),
     ],
   },
 ];
@@ -1401,7 +1404,7 @@ export const SCENARIO_PLAYBOOKS_1_3_4: ScenarioPlaybook[] = [
       'A timeout is returned as an empty result, so the agent states that no order exists.',
       'A multi-concern message is partly resolved, or handed off with a note that cannot stand alone.',
     ],
-    primaryTaskIds: ['1.1', '1.4', '1.5', '2.1', '2.2', '5.1', '5.2'],
+    primaryTaskIds: ['1.1', '1.4', '1.5', '2.1', '2.2', '2.3', '5.1', '5.2'],
     examLens:
       'Ask what one miss costs. Money, identity, or compliance points to code that blocks the call before execution. A preference or an unclear boundary points to better descriptions, explicit criteria, or examples first. Reject answers that measure mood, trust self-rated confidence, or add a classifier before the simple fix.',
   },
@@ -1427,7 +1430,7 @@ export const SCENARIO_PLAYBOOKS_1_3_4: ScenarioPlaybook[] = [
       'A failed search is passed on as an empty success, or one failure ends the entire run.',
       'Every subagent has every tool, so synthesis starts searching and adds unvetted claims.',
     ],
-    primaryTaskIds: ['1.2', '1.3', '1.6', '2.2', '2.3', '5.3', '5.6'],
+    primaryTaskIds: ['1.2', '1.3', '2.1', '2.2', '2.3', '2.4', '5.3', '5.6'],
     examLens:
       'Find the boundary where information went missing, then fix it there. If each worker met its brief, examine what the coordinator assigned. If a worker lacked a fact, examine its prompt. Prefer structured records and structured errors that travel through the hub over side channels, broader tool access, or later clean-up.',
   },

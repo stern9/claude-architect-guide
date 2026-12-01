@@ -2,9 +2,13 @@ import ts from 'typescript';
 import type { ZodType, ZodTypeDef } from 'zod';
 import { UI_COPY } from '../src/copy.ts';
 import {
-  ALL_TASK_BRIEFS, ALL_FLIP_PAIRS, ALL_QUESTIONS, ALL_SCENARIO_PLAYBOOKS, DRIFT_CARDS, LAPTOP_LABS,
+  ALL_TASK_BRIEFS, ALL_FLIP_PAIRS, ALL_QUESTIONS, ALL_SCENARIO_PLAYBOOKS, BASE_PRACTICE_QUESTIONS,
+  DRIFT_CARDS, LAPTOP_LABS, PRACTICE_QUESTIONS,
 } from '../src/data/index.ts';
+import { MOCK_SCENARIO_DRAWS, SLOT_MANIFEST, solveMockDraw } from '../src/data/slot-manifest.ts';
 import {
+  DOMAINS,
+  SCENARIOS,
   DriftCardSchema,
   FlipPairSchema,
   LaptopLabSchema,
@@ -13,9 +17,12 @@ import {
   ScenarioPlaybookSchema,
   TaskBriefSchema,
   TRAP_LABELS,
+  getQuestionFamilyId,
   type Citation,
   type QuestionItem,
 } from '../src/types/content.ts';
+
+export { MOCK_SCENARIO_DRAWS, solveMockDraw };
 
 declare const process: { exitCode?: number };
 
@@ -33,6 +40,26 @@ const OUT_OF_SCOPE = /\b(?:fine[\s\p{Pd}]*tun(?:e[ds]?|ing)|RLHF|Constitutional[
 const EXPECTED_TASK_IDS = [7, 5, 6, 6, 6].flatMap((count, domain) =>
   Array.from({ length: count }, (_, index) => `${domain + 1}.${index + 1}`),
 );
+
+const SLOT_MATRICES = {
+  practice: [
+    [1, 4, 0, 2, 2, 5],
+    [1, 2, 1, 0, 4, 3],
+    [3, 0, 2, 1, 3, 4],
+    [3, 5, 1, 3, 0, 0],
+    [0, 1, 0, 0, 3, 0],
+  ],
+  sealed: [
+    [2, 1, 2, 2, 0, 1],
+    [1, 0, 1, 1, 1, 1],
+    [0, 2, 0, 1, 2, 1],
+    [0, 1, 1, 0, 2, 2],
+    [2, 1, 1, 1, 0, 0],
+  ],
+} as const;
+const PRACTICE_TARGET = 120;
+const MOCK_DOMAIN_QUOTAS = [16, 11, 12, 12, 9];
+const OPTION_REFERENCE = /\boptions?\s*(?:\(\s*)?[A-E]\b|\b[A-E]\s*(?:,|and\b|or\b|&)\s*(?:and\s+|or\s+)?[A-E]\b|\b(?:all|none) of the above\b/;
 
 const diagnostics: string[] = [];
 const copyDiagnostics: string[] = [];
@@ -111,10 +138,151 @@ function checkQuestion(label: string, question: QuestionItem): void {
     if (optionIds.has(option.id)) diagnostics.push(`${label}: duplicate option ID ${option.id}`);
     optionIds.add(option.id);
 
+    if (OPTION_REFERENCE.test(option.text)) {
+      diagnostics.push(`${label}: option ${option.id} refers to another option by position`);
+    }
+
     if (option.isCorrect) checkScope(`${label} correct option ${option.id}`, option.text);
     else if (!option.trapIfWrong) diagnostics.push(`${label}: wrong option ${option.id} needs trapIfWrong`);
   }
+  if (question.artifact) {
+    const lines = question.artifact.code.split(/\r\n|[\n\r\u2028\u2029]/);
+    if (lines.length > 14 || lines.some((line) => [...line].length > 42)) {
+      diagnostics.push(`${label}: artifact must fit within 14 lines and 42 characters per line`);
+    }
+    checkScope(`${label} artifact code`, question.artifact.code);
+  }
   checkCitations(label, question.citations);
+}
+
+function checkSlotManifest(): void {
+  const ids = new Set<string>();
+  if (SLOT_MANIFEST.length !== 84) diagnostics.push('Slot manifest must contain exactly 84 entries.');
+  for (const slot of SLOT_MANIFEST) {
+    const { id, pool, taskId, domainId, scenarioId, authorTrack, focusSubskill } = slot;
+    if (ids.has(id)) diagnostics.push(`Duplicate slot ID ${id}`);
+    ids.add(id);
+    const domain = DOMAINS.find(({ id: candidate }) => candidate === domainId);
+    if (!EXPECTED_TASK_IDS.includes(taskId) || domain?.number !== Number(taskId[0])) {
+      diagnostics.push(`Slot ${id}: task ${taskId} does not belong to domain ${domainId}`);
+    }
+    const expectedTrack = pool === 'sealed' ? 'sealed' : Number(taskId[0]) <= 2 ? 'd1-d2' : 'd3-d5';
+    if (authorTrack !== expectedTrack || !focusSubskill.trim() || !ScenarioIdSchema.safeParse(scenarioId).success
+      || (slot.selectCount !== 1 && slot.selectCount !== 2)) {
+      diagnostics.push(`Slot ${id}: invalid author track, focus subskill, scenario, or select count`);
+    }
+  }
+
+  for (const pool of ['practice', 'sealed'] as const) {
+    const slots = SLOT_MANIFEST.filter((slot) => slot.pool === pool);
+    const artifactCount = pool === 'practice' ? 19 : 5;
+    const multiSelectCount = pool === 'practice' ? 10 : 5;
+    if (slots.filter(({ artifact }) => artifact).length !== artifactCount) {
+      diagnostics.push(`${pool} manifest must contain exactly ${artifactCount} artifact slots`);
+    }
+    if (slots.filter(({ selectCount }) => selectCount === 2).length !== multiSelectCount) {
+      diagnostics.push(`${pool} manifest must contain exactly ${multiSelectCount} Select TWO slots`);
+    }
+
+    for (const [domainIndex, { id: domainId, number }] of DOMAINS.entries()) {
+      const row = SLOT_MATRICES[pool][domainIndex];
+      const domainSlots = slots.filter((slot) => slot.domainId === domainId);
+      for (const [scenarioIndex, { id: scenarioId }] of SCENARIOS.entries()) {
+        const count = domainSlots.filter((slot) => slot.scenarioId === scenarioId).length;
+        if (count !== row[scenarioIndex]) {
+          diagnostics.push(`${pool} manifest D${number}/S${scenarioIndex + 1}: expected ${row[scenarioIndex]} slots, got ${count}`);
+        }
+      }
+
+      if (pool === 'practice') {
+        const rowTotal = row.reduce<number>((sum, count) => sum + count, 0);
+        for (let index = 1; index <= rowTotal; index += 1) {
+          const id = `q-v2-p-d${number}-${String(index).padStart(2, '0')}`;
+          if (!domainSlots.some((slot) => slot.id === id)) diagnostics.push(`Missing practice slot ${id}`);
+        }
+      }
+    }
+  }
+
+  const sealed = SLOT_MANIFEST.filter(({ pool }) => pool === 'sealed');
+  for (let index = 1; index <= 30; index += 1) {
+    const id = `q-v2-s-${String(index).padStart(2, '0')}`;
+    if (!sealed.some((slot) => slot.id === id)) diagnostics.push(`Missing sealed slot ${id}`);
+  }
+  for (const taskId of EXPECTED_TASK_IDS) {
+    const count = sealed.filter((slot) => slot.taskId === taskId).length;
+    const expected = taskId === '1.2' ? 2 : taskId === '5.6' ? 0 : 1;
+    if (count !== expected) diagnostics.push(`Task ${taskId}: expected ${expected} sealed slots, got ${count}`);
+  }
+
+  const practice = SLOT_MANIFEST.filter(({ pool }) => pool === 'practice');
+  for (const taskId of ['2.2', '3.1', '3.2', '4.1', '4.3', '4.6', '5.2', '5.5']) {
+    if (practice.filter((slot) => slot.taskId === taskId).length < 2) {
+      diagnostics.push(`Task ${taskId}: expected at least two new practice slots`);
+    }
+  }
+  const plannedPractice = [
+    ...BASE_PRACTICE_QUESTIONS,
+    ...practice.map((slot) => ({ ...slot, variant: 'standalone' as const })),
+  ];
+  checkPracticeCoverage('Planned bank', plannedPractice);
+  checkMockDraws('Planned bank', plannedPractice);
+}
+
+function checkPracticeCoverage(label: string, pool: readonly Pick<QuestionItem, 'taskId'>[]): void {
+  for (const taskId of EXPECTED_TASK_IDS) {
+    if (pool.filter((item) => item.taskId === taskId).length < 3) {
+      diagnostics.push(`${label}: task ${taskId} needs at least three practice items`);
+    }
+  }
+}
+
+function checkMockDraws(
+  label: string,
+  pool: readonly Parameters<typeof solveMockDraw>[0][number][],
+): void {
+  const drawKeys = new Set(MOCK_SCENARIO_DRAWS.map((draw) => [...draw].sort().join(',')));
+  if (MOCK_SCENARIO_DRAWS.length !== 15 || drawKeys.size !== 15) {
+    diagnostics.push('Expected all 15 unique four-scenario mock draws');
+  }
+
+  let passed = 0;
+  for (const draw of MOCK_SCENARIO_DRAWS) {
+    const items = solveMockDraw(pool, draw);
+    if (
+      !items || items.length !== 60 || new Set(items.map(getQuestionFamilyId)).size !== 60
+      || items.some((item) => item.variant === 'flipped' || item.pool === 'sealed')
+      || !draw.every((id) => items.filter(({ scenarioId }) => scenarioId === id).length === 15)
+      || !DOMAINS.every(({ id }, index) =>
+        items.filter(({ domainId }) => domainId === id).length === MOCK_DOMAIN_QUOTAS[index])
+    ) {
+      diagnostics.push(`${label}: cannot build a 60-item mock with exact quotas for ${draw.join(', ')}`);
+    } else {
+      passed += 1;
+    }
+  }
+  console.log(`${label} mock quotas: ${passed}/15 draws feasible.`);
+}
+
+function checkAuthoredSlots(questions: readonly QuestionItem[]): void {
+  const slots = new Map(SLOT_MANIFEST.map((slot) => [slot.id, slot]));
+  const baselineIds = new Set(BASE_PRACTICE_QUESTIONS.map(({ id }) => id));
+  for (const question of questions) {
+    const slot = slots.get(question.id);
+    if (!slot) {
+      if (!baselineIds.has(question.id)) diagnostics.push(`Question ${question.id}: no matching authoring slot`);
+      continue;
+    }
+    const { id, pool, taskId, domainId, scenarioId, selectCount, artifact } = slot;
+    if ((question.pool ?? 'practice') !== pool || question.taskId !== taskId || question.domainId !== domainId
+      || question.scenarioId !== scenarioId || question.selectCount !== selectCount
+      || Boolean(question.artifact) !== artifact) {
+      diagnostics.push(`Question ${id}: task, scenario, pool, select count, or artifact differs from its slot`);
+    }
+    if (selectCount === 2 && question.options.length !== 5) {
+      diagnostics.push(`Question ${id}: Select TWO items require five options`);
+    }
+  }
 }
 
 // TaskBriefSchema also validates every deepDive that is present.
@@ -167,6 +335,16 @@ for (const question of questions) {
 }
 for (const card of drift) checkCitations(`Drift card ${card.id}`, card.citations);
 
+const fullPracticeBank = PRACTICE_QUESTIONS.length >= PRACTICE_TARGET;
+if (!ts.sys.args.includes('--copy')) {
+  checkSlotManifest();
+  checkAuthoredSlots(questions);
+  if (fullPracticeBank) {
+    checkPracticeCoverage('Published practice bank', PRACTICE_QUESTIONS);
+    checkMockDraws('Published practice bank', PRACTICE_QUESTIONS);
+  }
+}
+
 const answerCounts = { A: 0, B: 0, C: 0, D: 0, E: 0 };
 const singleSelect = questions.filter(({ selectCount }) => selectCount === 1);
 for (const { options } of singleSelect) {
@@ -174,11 +352,22 @@ for (const { options } of singleSelect) {
   if (correct.length === 1) answerCounts[correct[0].id] += 1;
 }
 for (const [letter, count] of Object.entries(answerCounts)) {
-  if (count * 5 > singleSelect.length * 3) {
+  if (fullPracticeBank && count * 5 > singleSelect.length * 3) {
     diagnostics.push(
       `Single-select key ${letter} accounts for ${count}/${singleSelect.length} answers. Maximum allowed is 60%.`,
     );
   }
+}
+
+// A tie with a distractor gives the learner no unique length cue.
+const correctIsLongest = questions.filter(({ options }) => {
+  const longestCorrect = Math.max(...options.filter(({ isCorrect }) => isCorrect).map(({ text }) => text.length));
+  const longestWrong = Math.max(...options.filter(({ isCorrect }) => !isCorrect).map(({ text }) => text.length));
+  return longestCorrect > longestWrong;
+}).length;
+const longestRatio = questions.length ? correctIsLongest / questions.length : 0;
+if (fullPracticeBank && longestRatio > 0.35) {
+  diagnostics.push(`Correct option is longest in ${correctIsLongest}/${questions.length} items. Maximum allowed is 35%.`);
 }
 
 checkCopy();
@@ -208,4 +397,6 @@ if (!ts.sys.args.includes('--copy') && diagnostics.length > 0) {
     { Content: 'Single-select keys', Count: singleSelect.length },
   ]);
   console.table(answerCounts);
+  const gateStatus = fullPracticeBank ? 'enforced' : `enforcement starts at ${PRACTICE_TARGET} practice items`;
+  console.log(`Correct option longest: ${correctIsLongest}/${questions.length} (${(longestRatio * 100).toFixed(1)}%, limit 35%, ${gateStatus}).`);
 }

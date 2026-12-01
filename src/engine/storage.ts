@@ -2,29 +2,40 @@ import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from '
 import { z } from 'zod';
 import {
   CONTENT_PACK_VERSION,
-  DomainIdSchema,
-  ScenarioIdSchema,
-  TrapCategorySchema,
+  ProgressBackupSchema,
   type AttemptRecord,
-  type ProgressBackupV1,
+  type ExamDraft,
+  type ExamResult,
+  type ProgressBackup,
+  type ProgressBackupV2,
   type TaskFsrsState,
 } from '../types/content';
 
 type ToggleIdKey = 'completedBriefIds' | 'completedLabIds' | 'flaggedQuestionIds';
-type LabSteps = NonNullable<ProgressBackupV1['completedLabSteps']>;
-type ProgressMeta = Pick<ProgressBackupV1, ToggleIdKey> & { completedLabSteps: LabSteps };
-export type Progress = Pick<ProgressBackupV1, 'attempts' | 'fsrsByTask'> & ProgressMeta;
+type LabSteps = NonNullable<ProgressBackup['completedLabSteps']>;
+type StudyMeta = Pick<ProgressBackup, ToggleIdKey> & { completedLabSteps: LabSteps };
+type ExamMeta = {
+  examDraft: ExamDraft | null;
+  examResults: ExamResult[];
+  checkpointReleased: boolean;
+};
+type ProgressMeta = StudyMeta & ExamMeta;
+
+// Existing UI callers can still initialize progress with the original fields.
+export type Progress = Pick<ProgressBackup, 'attempts' | 'fsrsByTask'> & StudyMeta & Partial<ExamMeta>;
+export type StoredProgress = Progress & ExamMeta;
 
 interface ProgressDb extends DBSchema {
   attempts: { key: string; value: AttemptRecord };
   fsrs: { key: string; value: TaskFsrsState };
-  meta: { key: keyof ProgressMeta; value: string[] | LabSteps };
+  meta: { key: keyof ProgressMeta; value: ProgressMeta[keyof ProgressMeta] };
 }
 
 const databaseName = 'ccarf-guide-v1';
+const DB_VERSION = 1;
 const stores = ['attempts', 'fsrs', 'meta'] as const;
 
-function emptyProgress(): Progress {
+function emptyProgress(): StoredProgress {
   return {
     attempts: [],
     fsrsByTask: {},
@@ -32,6 +43,9 @@ function emptyProgress(): Progress {
     completedLabIds: [],
     flaggedQuestionIds: [],
     completedLabSteps: {},
+    examDraft: null,
+    examResults: [],
+    checkpointReleased: false,
   };
 }
 
@@ -54,7 +68,7 @@ async function getDatabase(): Promise<IDBPDatabase<ProgressDb> | null> {
       return null;
     }
 
-    database ??= openDB<ProgressDb>(databaseName, 1, {
+    database ??= openDB<ProgressDb>(databaseName, DB_VERSION, {
       upgrade(db) {
         db.createObjectStore('attempts', { keyPath: 'id' });
         db.createObjectStore('fsrs', { keyPath: 'taskId' });
@@ -79,15 +93,20 @@ async function getDatabase(): Promise<IDBPDatabase<ProgressDb> | null> {
 
 async function readProgress(
   transaction: IDBPTransaction<ProgressDb, typeof stores, 'readonly' | 'readwrite'>,
-): Promise<Progress> {
+): Promise<StoredProgress> {
   const meta = transaction.objectStore('meta');
-  const [attempts, states, briefs, labs, flags, steps] = await Promise.all([
+  const readMeta = <K extends keyof ProgressMeta>(key: K) =>
+    meta.get(key) as Promise<ProgressMeta[K] | undefined>;
+  const [attempts, states, briefs, labs, flags, steps, examDraft, examResults, released] = await Promise.all([
     transaction.objectStore('attempts').getAll(),
     transaction.objectStore('fsrs').getAll(),
-    meta.get('completedBriefIds'),
-    meta.get('completedLabIds'),
-    meta.get('flaggedQuestionIds'),
-    meta.get('completedLabSteps'),
+    readMeta('completedBriefIds'),
+    readMeta('completedLabIds'),
+    readMeta('flaggedQuestionIds'),
+    readMeta('completedLabSteps'),
+    readMeta('examDraft'),
+    readMeta('examResults'),
+    readMeta('checkpointReleased'),
   ]);
   return {
     attempts,
@@ -96,15 +115,84 @@ async function readProgress(
     completedLabIds: Array.isArray(labs) ? labs : [],
     flaggedQuestionIds: Array.isArray(flags) ? flags : [],
     completedLabSteps: steps && !Array.isArray(steps) ? steps : {},
+    examDraft: examDraft ?? null,
+    examResults: Array.isArray(examResults) ? examResults : [],
+    checkpointReleased: released === true,
   };
 }
 
-export async function loadAllProgress(): Promise<Progress> {
+export async function loadAllProgress(): Promise<StoredProgress> {
   const db = await getDatabase();
   if (!db) return structuredClone(memory);
 
   const transaction = db.transaction(stores, 'readonly');
   const [progress] = await Promise.all([readProgress(transaction), transaction.done]);
+  return progress;
+}
+
+export async function saveExamDraft(draft: ExamDraft | null): Promise<void> {
+  const db = await getDatabase();
+  if (db) await db.put('meta', draft, 'examDraft');
+  else memory.examDraft = structuredClone(draft);
+}
+
+interface FinalizeExamInput {
+  attempts: readonly AttemptRecord[];
+  fsrsUpdates: readonly TaskFsrsState[];
+  result: ExamResult;
+  releaseCheckpoint: boolean;
+}
+
+export async function finalizeExamSession(input: FinalizeExamInput): Promise<StoredProgress> {
+  const { attempts, fsrsUpdates, result, releaseCheckpoint } = structuredClone(input);
+  const db = await getDatabase();
+  if (!db) {
+    if (memory.examResults.some(({ id }) => id === result.id)) return structuredClone(memory);
+
+    const attemptsById = new Map(memory.attempts.map((attempt) => [attempt.id, attempt]));
+    for (const attempt of attempts) attemptsById.set(attempt.id, attempt);
+    memory = {
+      ...memory,
+      attempts: [...attemptsById.values()],
+      fsrsByTask: {
+        ...memory.fsrsByTask,
+        ...Object.fromEntries(fsrsUpdates.map((state) => [state.taskId, state])),
+      },
+      examDraft: null,
+      examResults: [...memory.examResults, result],
+      checkpointReleased: memory.checkpointReleased || releaseCheckpoint,
+    };
+    return structuredClone(memory);
+  }
+
+  const transaction = db.transaction(stores, 'readwrite');
+  const write = async () => {
+    try {
+      const existing = await readProgress(transaction);
+      // A retry must not overwrite later FSRS reviews or clear a newer draft.
+      if (existing.examResults.some(({ id }) => id === result.id)) return existing;
+
+      const attemptStore = transaction.objectStore('attempts');
+      const fsrsStore = transaction.objectStore('fsrs');
+      const meta = transaction.objectStore('meta');
+      for (const attempt of attempts) await attemptStore.put(attempt);
+      for (const state of fsrsUpdates) await fsrsStore.put(state);
+      await meta.put([...existing.examResults, result], 'examResults');
+      if (releaseCheckpoint) await meta.put(true, 'checkpointReleased');
+      await meta.put(null, 'examDraft');
+      return await readProgress(transaction);
+    } catch (error) {
+      // A synchronous request error also needs to roll back preceding writes.
+      try {
+        transaction.abort();
+      } catch {
+        // A failed request can already have aborted the transaction.
+      }
+      throw error;
+    }
+  };
+
+  const [progress] = await Promise.all([write(), transaction.done]);
   return progress;
 }
 
@@ -139,7 +227,7 @@ async function toggleMeta(key: ToggleIdKey, id: string): Promise<boolean> {
 
   const transaction = db.transaction('meta', 'readwrite');
   const update = async () => {
-    const current = await transaction.store.get(key);
+    const current = await transaction.store.get(key) as string[] | undefined;
     const ids = toggleId(Array.isArray(current) ? current : [], id);
     await transaction.store.put(ids, key);
     return ids.includes(id);
@@ -179,7 +267,7 @@ export async function toggleLabStep(labId: string, stepIndex: number): Promise<L
 
   const transaction = db.transaction('meta', 'readwrite');
   const update = async () => {
-    const current = await transaction.store.get('completedLabSteps');
+    const current = await transaction.store.get('completedLabSteps') as LabSteps | undefined;
     const next = toggle(current && !Array.isArray(current) ? current : {});
     await transaction.store.put(next, 'completedLabSteps');
     return next;
@@ -204,69 +292,33 @@ export async function clearAllProgress(): Promise<void> {
   memory = emptyProgress();
 }
 
-const idSchema = z.string().min(1);
-const taskIdSchema = z.string().regex(/^[1-5]\.[1-7]$/);
-const timestampSchema = z.string().datetime({ offset: true }).refine(
-  (value) => Number.isFinite(Date.parse(value)),
-  'Expected a valid timestamp',
-);
-const nonnegativeNumber = z.number().finite().nonnegative();
-const attemptSchema = z.object({
-  id: idSchema,
-  questionId: idSchema,
-  taskId: taskIdSchema,
-  domainId: DomainIdSchema,
-  scenarioId: ScenarioIdSchema,
-  selectedOptionIds: z.array(idSchema),
-  correctOptionIds: z.array(idSchema),
-  isCorrect: z.boolean(),
-  missedTraps: z.array(TrapCategorySchema),
-  elapsedMs: nonnegativeNumber,
-  mode: z.enum(['daily', 'flip', 'sprint', 'mock']),
-  contentVersion: idSchema,
-  timestamp: timestampSchema,
-});
-const taskFsrsSchema = z.object({
-  taskId: taskIdSchema,
-  due: timestampSchema,
-  stability: nonnegativeNumber,
-  difficulty: nonnegativeNumber,
-  elapsedDays: nonnegativeNumber,
-  scheduledDays: nonnegativeNumber,
-  reps: nonnegativeNumber.int(),
-  lapses: nonnegativeNumber.int(),
-  state: z.number().int().min(0).max(3),
-  lastReview: timestampSchema.optional(),
-});
-const backupSchema = z.object({
-  schemaVersion: z.literal(1),
-  exportedAt: timestampSchema,
-  contentVersion: idSchema,
-  attempts: z.array(attemptSchema),
-  fsrsByTask: z.record(taskIdSchema, taskFsrsSchema),
-  completedBriefIds: z.array(idSchema),
-  completedLabIds: z.array(idSchema),
-  flaggedQuestionIds: z.array(idSchema),
-  completedLabSteps: z.record(idSchema, z.array(nonnegativeNumber.int())).optional(),
-}).superRefine(({ fsrsByTask }, context) => {
-  for (const [key, state] of Object.entries(fsrsByTask)) {
-    if (key !== state.taskId) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['fsrsByTask', key, 'taskId'],
-        message: 'Task ID must match the FSRS record key',
-      });
-    }
-  }
-});
-
-export function exportProgressBackup(progress: Progress): ProgressBackupV1 {
-  return {
-    ...structuredClone(progress),
-    schemaVersion: 1,
+export function exportProgressBackup({
+  attempts,
+  fsrsByTask,
+  completedBriefIds,
+  completedLabIds,
+  flaggedQuestionIds,
+  completedLabSteps,
+  examResults = [],
+  checkpointReleased = false,
+}: Progress): ProgressBackupV2 {
+  return structuredClone({
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     contentVersion: CONTENT_PACK_VERSION,
-  };
+    attempts,
+    fsrsByTask,
+    completedBriefIds,
+    completedLabIds,
+    flaggedQuestionIds,
+    completedLabSteps,
+    examResults,
+    checkpointReleased,
+  });
+}
+
+export function exportProgressJson(progress: Progress): string {
+  return JSON.stringify(exportProgressBackup(progress));
 }
 
 export function formatBackupImportError(err: unknown): string {
@@ -280,7 +332,7 @@ function lastReviewTime(state: TaskFsrsState): number {
   return state.lastReview ? Date.parse(state.lastReview) : -Infinity;
 }
 
-function planMerge(existing: Progress, backup: ProgressBackupV1) {
+function planMerge(existing: StoredProgress, backup: ProgressBackup) {
   const ids = new Set(existing.attempts.map(({ id }) => id));
   const attempts = backup.attempts.filter(({ id }) => {
     if (ids.has(id)) return false;
@@ -295,24 +347,31 @@ function planMerge(existing: Progress, backup: ProgressBackupV1) {
   for (const [labId, steps] of Object.entries(backup.completedLabSteps ?? {})) {
     completedLabSteps.set(labId, [...new Set([...(completedLabSteps.get(labId) ?? []), ...steps])]);
   }
-  const meta: ProgressMeta = {
+  const examResults = new Map(existing.examResults.map((result) => [result.id, result]));
+  for (const result of backup.examResults ?? []) {
+    if (!examResults.has(result.id)) examResults.set(result.id, result);
+  }
+  const meta: Omit<ProgressMeta, 'examDraft'> = {
     completedBriefIds: [...new Set([...existing.completedBriefIds, ...backup.completedBriefIds])],
     completedLabIds: [...new Set([...existing.completedLabIds, ...backup.completedLabIds])],
     flaggedQuestionIds: [...new Set([...existing.flaggedQuestionIds, ...backup.flaggedQuestionIds])],
     completedLabSteps: Object.fromEntries(completedLabSteps),
+    examResults: [...examResults.values()],
+    checkpointReleased: existing.checkpointReleased || backup.checkpointReleased === true,
   };
 
   return { attempts, states, meta, importedAttempts: attempts.length, mergedTasks: states.length };
 }
 
-export async function importProgressBackup(
+export async function importProgressJson(
   backupJson: string,
 ): Promise<{ importedAttempts: number; mergedTasks: number }> {
-  const backup = backupSchema.parse(JSON.parse(backupJson));
+  const backup = ProgressBackupSchema.parse(JSON.parse(backupJson));
   const db = await getDatabase();
   if (!db) {
     const { attempts, states, meta, importedAttempts, mergedTasks } = planMerge(memory, backup);
     memory = {
+      ...memory,
       attempts: [...memory.attempts, ...attempts],
       fsrsByTask: { ...memory.fsrsByTask, ...Object.fromEntries(states.map((state) => [state.taskId, state])) },
       ...meta,
@@ -323,14 +382,17 @@ export async function importProgressBackup(
   const transaction = db.transaction(stores, 'readwrite');
   const write = async () => {
     const existing = await readProgress(transaction);
+    const metaStore = transaction.objectStore('meta');
     const { attempts, states, meta, importedAttempts, mergedTasks } = planMerge(existing, backup);
     await Promise.all([
       ...attempts.map((attempt) => transaction.objectStore('attempts').add(attempt)),
       ...states.map((state) => transaction.objectStore('fsrs').put(state)),
-      transaction.objectStore('meta').put(meta.completedBriefIds, 'completedBriefIds'),
-      transaction.objectStore('meta').put(meta.completedLabIds, 'completedLabIds'),
-      transaction.objectStore('meta').put(meta.flaggedQuestionIds, 'flaggedQuestionIds'),
-      transaction.objectStore('meta').put(meta.completedLabSteps, 'completedLabSteps'),
+      metaStore.put(meta.completedBriefIds, 'completedBriefIds'),
+      metaStore.put(meta.completedLabIds, 'completedLabIds'),
+      metaStore.put(meta.flaggedQuestionIds, 'flaggedQuestionIds'),
+      metaStore.put(meta.completedLabSteps, 'completedLabSteps'),
+      metaStore.put(meta.examResults, 'examResults'),
+      metaStore.put(meta.checkpointReleased, 'checkpointReleased'),
     ]);
     return { importedAttempts, mergedTasks };
   };
@@ -338,6 +400,8 @@ export async function importProgressBackup(
   const [result] = await Promise.all([write(), transaction.done]);
   return result;
 }
+
+export const importProgressBackup = importProgressJson;
 
 export async function requestPersistentStorage(): Promise<boolean> {
   try {

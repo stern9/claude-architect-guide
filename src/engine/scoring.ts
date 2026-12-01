@@ -1,4 +1,6 @@
-import type { QuestionItem, TrapCategory } from '../types/content';
+import { DOMAINS, type DomainId, type QuestionItem, type TrapCategory } from '../types/content';
+
+export type OptionId = QuestionItem['options'][number]['id'];
 
 export interface AnswerEvaluation {
   isCorrect: boolean;
@@ -29,4 +31,46 @@ export function evaluateAnswer(
   }
 
   return { isCorrect, correctOptionIds, missedCorrectIds, extraWrongIds, missedTraps: [...missedTraps] };
+}
+
+export interface ExamQuestionScore {
+  question: QuestionItem;
+  selected: OptionId[];
+  isComplete: boolean;
+  isCorrect: boolean;
+  missedTraps: TrapCategory[];
+}
+
+export interface ExamDraftScore {
+  correctCount: number;
+  answeredCount: number;
+  blankCount: number;
+  perQuestion: ExamQuestionScore[];
+  domainBreakdown: Record<DomainId, { correct: number; total: number }>;
+}
+
+export function scoreExamDraft(
+  questions: QuestionItem[],
+  answers: Record<string, OptionId[]>,
+): ExamDraftScore {
+  const domainBreakdown = Object.fromEntries(
+    DOMAINS.map(({ id }) => [id, { correct: 0, total: 0 }]),
+  ) as ExamDraftScore['domainBreakdown'];
+  let correctCount = 0;
+  let answeredCount = 0;
+  const perQuestion = questions.map((question) => {
+    const selected = [...(answers[question.id] ?? [])];
+    const isComplete = selected.length === question.selectCount;
+    const evaluation = evaluateAnswer(question, selected);
+    const isCorrect = isComplete && evaluation.isCorrect;
+
+    const domain = domainBreakdown[question.domainId];
+    domain.total += 1;
+    domain.correct += Number(isCorrect);
+    correctCount += Number(isCorrect);
+    answeredCount += Number(isComplete);
+
+    return { question, selected, isComplete, isCorrect, missedTraps: evaluation.missedTraps };
+  });
+  return { correctCount, answeredCount, blankCount: questions.length - answeredCount, perQuestion, domainBreakdown };
 }

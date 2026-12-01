@@ -160,6 +160,7 @@ export const DOMAIN_1_2_BRIEFS: TaskBrief[] = [
       'Pass complete prior findings in the prompt. Nothing is inherited, and memory is not shared between invocations.',
       'Separate content from metadata (source URL, document name, page number) so attribution survives the handoff.',
       'Parallel means multiple Task calls in a single response. Coordinator prompts state goals and quality criteria, not step-by-step procedure.',
+      'Fork-based session management (fork_session) branches divergent approaches from a shared baseline; the branches then run independently.',
     ],
     antiPatterns: [
       {
@@ -530,10 +531,12 @@ export const DOMAIN_1_2_BRIEFS: TaskBrief[] = [
       label: 'Tool result for a policy block',
       code: lines(
         '{ "isError": true,',
+        '  "content": [{ "type": "text",',
+        '    "text": "Refund exceeds policy limit"',
+        '  }],',
         '  "structuredContent": {',
         '    "errorCategory": "business",',
-        '    "isRetryable": false,',
-        '    "message": "Refund exceeds policy limit"',
+        '    "isRetryable": false',
         '  } }',
       ),
     },
@@ -567,6 +570,7 @@ export const DOMAIN_1_2_BRIEFS: TaskBrief[] = [
       'Replace generic tools with constrained ones, such as load_document in place of fetch_url.',
       'Allow a scoped cross-role tool such as verify_fact for frequent needs; route complex cases via the coordinator.',
       'tool_choice: "auto" may answer in text, "any" must call some tool, {"type": "tool", "name": "..."} must call that one first.',
+      'After forcing a tool first (such as extract_metadata), relax tool_choice on follow-up turns so later steps can proceed.',
     ],
     antiPatterns: [
       {
@@ -599,7 +603,7 @@ export const DOMAIN_1_2_BRIEFS: TaskBrief[] = [
     },
     driftStatus: 'drift',
     driftNote:
-      'DRIFT-04: the exam treats "any" and forced selection as reliable controls. Newer Claude 5.x models (including Opus 5.5 and Sonnet 5.5) return HTTP 400 for both and accept only "auto" and "none". "none" is a valid API option the guide does not cover.',
+      'DRIFT-04: the exam treats "any" and forced selection as reliable controls. Live docs: Fable 5.2, Mythos 5.2, Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1, plus manual extended thinking (thinking: {type: "enabled"}) on any model, return HTTP 400 for both; Opus 5 and Haiku 5.5 still accept them. "none" is a valid API option the guide does not cover.',
     citations: [
       guide('2.3', 'Setting tool_choice: "any" to guarantee the model calls a tool rather than returning conversational text'),
       live(

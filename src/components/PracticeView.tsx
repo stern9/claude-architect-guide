@@ -1,61 +1,129 @@
-import { useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type PointerEvent,
+} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  CheckCircle2,
   ChevronRight,
+  Clock,
   Play,
   Trash2,
 } from 'lucide-react';
 import {
   SCENARIOS,
   type AttemptRecord,
+  type ExamDraft,
   type FlipPair,
   type QuestionItem,
   type ScenarioId,
 } from '../types/content';
 import { UI_COPY } from '../copy';
-import { ALL_FLIP_PAIRS, ALL_QUESTIONS } from '../data';
-import { buildScenarioSprint } from '../engine/queue';
-import { getDomainMeta, getScenarioMeta } from './formatters';
+import { ALL_FLIP_PAIRS, getQuestionById } from '../data';
+import { buildScenarioSprint, type CheckpointSummary } from '../engine';
+import { formatTimer, getDomainMeta, getScenarioMeta } from './formatters';
 
 export type PracticeSubView = 'menu' | 'flips' | 'sprint' | 'saved';
 
 interface PracticeViewProps {
   subView: PracticeSubView;
   onSubViewChange: (subView: PracticeSubView) => void;
+  practiceQuestions: QuestionItem[];
   dueCount: number;
   unseenCount: number;
   attempts: AttemptRecord[];
   flaggedQuestionIds: string[];
+  examDraft: ExamDraft | null;
+  checkpointReleased: boolean;
+  checkpointSummary: CheckpointSummary;
+  canStartCheckpoint: boolean;
+  onResumeExam: () => void;
+  onDiscardExamDraft: () => void;
   onStartSmartQueue: () => void;
   onLaunchFlipPair: (pair: FlipPair) => void;
   onStartScenarioSprint: (scenarioIds: ScenarioId[]) => void;
-  onStartFullExamMock: () => void;
+  onStartExamSimulation: () => void;
+  onStartColdCheckpoint: () => void;
   onStartSavedReview: (questions: QuestionItem[]) => void;
   onToggleFlag: (questionId: string) => void;
+}
+
+function isOutsideDialog(event: PointerEvent<HTMLDialogElement>): boolean {
+  const { left, right, top, bottom } =
+    event.currentTarget.getBoundingClientRect();
+  return (
+    event.clientX < left ||
+    event.clientX > right ||
+    event.clientY < top ||
+    event.clientY > bottom
+  );
+}
+
+function formatCheckpointBand(
+  band: CheckpointSummary['band'],
+): { label: string; textClass: string } {
+  switch (band) {
+    case 'strong':
+      return { label: 'Strong', textClass: 'text-success' };
+    case 'inconclusive':
+      return { label: 'Inconclusive', textClass: 'text-accent' };
+    case 'not-yet':
+      return { label: 'Not yet', textClass: 'text-danger' };
+    default:
+      return { label: 'Completed', textClass: 'text-secondary' };
+  }
 }
 
 export function PracticeView({
   subView,
   onSubViewChange,
+  practiceQuestions,
   dueCount,
   unseenCount,
   attempts,
   flaggedQuestionIds,
+  examDraft,
+  checkpointReleased,
+  checkpointSummary,
+  canStartCheckpoint,
+  onResumeExam,
+  onDiscardExamDraft,
   onStartSmartQueue,
   onLaunchFlipPair,
   onStartScenarioSprint,
-  onStartFullExamMock,
+  onStartExamSimulation,
+  onStartColdCheckpoint,
   onStartSavedReview,
   onToggleFlag,
 }: PracticeViewProps) {
+  const discardDialogTitleId = useId();
+  const discardDialogRef = useRef<HTMLDialogElement>(null);
+  const dialogBackdropPointer = useRef<number | null>(null);
+
   const [flipScenarioFilter, setFlipScenarioFilter] = useState<
     ScenarioId | 'all'
   >('all');
   const [selectedSprintScenarios, setSelectedSprintScenarios] = useState<
     ScenarioId[]
   >([SCENARIOS[0].id, SCENARIOS[1].id, SCENARIOS[2].id, SCENARIOS[4].id]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!examDraft) return;
+    const sync = () => setNowMs(Date.now());
+    sync();
+    const interval = window.setInterval(sync, 1000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [examDraft]);
 
   const latestByQuestion = new Map<string, AttemptRecord>();
   for (const att of attempts) {
@@ -65,7 +133,7 @@ export function PracticeView({
     }
   }
 
-  const flaggedQuestions = ALL_QUESTIONS.filter((q) =>
+  const flaggedQuestions = practiceQuestions.filter((q) =>
     flaggedQuestionIds.includes(q.id),
   );
 
@@ -75,9 +143,10 @@ export function PracticeView({
       : ALL_FLIP_PAIRS.filter((p) => p.scenarioId === flipScenarioFilter);
 
   const sprintPreviewQuestions = buildScenarioSprint(
-    ALL_QUESTIONS,
+    practiceQuestions,
     selectedSprintScenarios,
     15,
+    attempts,
   );
 
   const toggleSprintScenario = (id: ScenarioId) => {
@@ -107,6 +176,25 @@ export function PracticeView({
     ) : (
       <span className="font-mono text-xs text-danger">{label}: ✕</span>
     );
+  };
+
+  const handleDialogPointerDown = (event: PointerEvent<HTMLDialogElement>) => {
+    if (
+      'closedBy' in event.currentTarget ||
+      !event.isPrimary ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    dialogBackdropPointer.current = isOutsideDialog(event)
+      ? event.pointerId
+      : null;
+  };
+
+  const handleDialogPointerUp = (event: PointerEvent<HTMLDialogElement>) => {
+    if (dialogBackdropPointer.current !== event.pointerId) return;
+    dialogBackdropPointer.current = null;
+    if (isOutsideDialog(event)) event.currentTarget.close();
   };
 
   /* ================= SUB-VIEW 1: ORIGINAL -> TWIST PAIRS ================= */
@@ -259,7 +347,7 @@ export function PracticeView({
 
           {SCENARIOS.map((sc) => {
             const isSelected = selectedSprintScenarios.includes(sc.id);
-            const count = ALL_QUESTIONS.filter(
+            const count = practiceQuestions.filter(
               (q) => q.scenarioId === sc.id,
             ).length;
             const inputId = `sprint-sc-${sc.id}`;
@@ -407,7 +495,24 @@ export function PracticeView({
     );
   }
 
-  /* ================= MAIN 5-ROW PRACTICE LAUNCHER ================= */
+  /* ================= MAIN PRACTICE LAUNCHER ================= */
+  const draftAnsweredCount = examDraft
+    ? examDraft.questionIds.filter((id) => {
+        const q = getQuestionById(id);
+        return Boolean(q && (examDraft.answers[id]?.length ?? 0) === q.selectCount);
+      }).length
+    : 0;
+  const draftRemainingMs = examDraft
+    ? Math.max(0, Date.parse(examDraft.deadlineAt) - nowMs)
+    : 0;
+
+  const isCheckpointDone = checkpointReleased || checkpointSummary.completed;
+  const checkpointBandMeta = formatCheckpointBand(checkpointSummary.band);
+  const simulationBlockedByDraft =
+    examDraft !== null && examDraft.mode !== 'mock';
+  const checkpointBlockedByDraft =
+    examDraft !== null && examDraft.mode !== 'checkpoint';
+
   return (
     <div className="space-y-4 px-4 pt-safe pb-nav-clearance">
       <header className="pt-1">
@@ -422,6 +527,169 @@ export function PracticeView({
         </p>
       </header>
 
+      {/* Prominent Resume Exam Banner when examDraft exists */}
+      {examDraft && (
+        <section
+          aria-label="Exam in progress"
+          className="space-y-3 rounded-2xl border border-accent bg-surface p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold tracking-wide text-accent uppercase">
+              {examDraft.mode === 'checkpoint'
+                ? 'Cold Checkpoint in progress'
+                : 'Exam Simulation in progress'}
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
+              <Clock aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
+              <span>{formatTimer(draftRemainingMs)} left</span>
+            </span>
+          </div>
+
+          <p className="text-sm leading-relaxed text-secondary">
+            <span className="font-mono font-semibold text-foreground">
+              {draftAnsweredCount}/{examDraft.questionIds.length}
+            </span>{' '}
+            answered · Q {Math.min(examDraft.position + 1, examDraft.questionIds.length)}.
+            Wall-clock timer keeps running while away.
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onResumeExam}
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
+            >
+              <Play aria-hidden="true" className="h-4 w-4 fill-current" />
+              <span>Resume Exam</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const dialog = discardDialogRef.current;
+                if (dialog && !dialog.open) {
+                  dialog.showModal();
+                } else {
+                  onDiscardExamDraft();
+                }
+              }}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-xs font-semibold text-secondary transition-colors hover:border-border-strong hover:text-foreground"
+            >
+              <Trash2 aria-hidden="true" className="h-4 w-4" />
+              <span>Discard draft</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Timed Exam Modes: Exam Simulation & Cold Checkpoint */}
+      <section aria-label="Timed exam modes" className="space-y-2.5">
+        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">
+              {UI_COPY.activities.examSimulation.title}
+            </h2>
+            <span className="font-mono text-xs text-muted-foreground">
+              60 questions · 120 min · 4 scenarios
+            </span>
+          </div>
+          <p className="mt-1 text-sm leading-snug text-secondary">
+            {UI_COPY.activities.examSimulation.guidance}
+          </p>
+          <button
+            type="button"
+            disabled={simulationBlockedByDraft}
+            onClick={
+              examDraft?.mode === 'mock' ? onResumeExam : onStartExamSimulation
+            }
+            className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+          >
+            <span>
+              {examDraft?.mode === 'mock'
+                ? 'Resume Exam Simulation'
+                : simulationBlockedByDraft
+                  ? 'Finish or discard Cold Checkpoint above first'
+                  : 'Start Exam Simulation'}
+            </span>
+            {!simulationBlockedByDraft && (
+              <ArrowRight aria-hidden="true" className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">
+              {UI_COPY.activities.coldCheckpoint.title}
+            </h2>
+            <span className="font-mono text-xs text-muted-foreground">
+              30 unseen questions · 60 min · one-time cold check
+            </span>
+          </div>
+
+          {isCheckpointDone ? (
+            <div className="mt-2 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-success"
+                />
+                {checkpointSummary.completed ? (
+                  <>
+                    <span className="font-mono font-bold text-foreground">
+                      {checkpointSummary.correct}/{checkpointSummary.total}
+                    </span>
+                    <span
+                      className={`font-semibold ${checkpointBandMeta.textClass}`}
+                    >
+                      · {checkpointBandMeta.label}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-foreground">
+                    Checkpoint released
+                  </span>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-secondary">
+                Completed — its 30 sealed questions are now unlocked in your
+                practice pool and scenario drills.
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="mt-1 text-sm leading-snug text-secondary">
+                {UI_COPY.activities.coldCheckpoint.guidance}
+              </p>
+              <button
+                type="button"
+                disabled={checkpointBlockedByDraft || !canStartCheckpoint}
+                onClick={
+                  examDraft?.mode === 'checkpoint'
+                    ? onResumeExam
+                    : onStartColdCheckpoint
+                }
+                className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+              >
+                <span>
+                  {examDraft?.mode === 'checkpoint'
+                    ? 'Resume Cold Checkpoint'
+                    : checkpointBlockedByDraft
+                      ? 'Finish or discard Exam Simulation above first'
+                      : !canStartCheckpoint
+                        ? 'Cold Checkpoint unavailable'
+                        : 'Start Cold Checkpoint'}
+                </span>
+                {!checkpointBlockedByDraft && canStartCheckpoint && (
+                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                )}
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Practice Drills List */}
       <div className="divide-y divide-border-subtle border-y border-border-subtle">
         {/* 1. Start today's practice */}
         <button
@@ -488,27 +756,7 @@ export function PracticeView({
           />
         </button>
 
-        {/* 4. Full 60-question exam mock */}
-        <button
-          type="button"
-          onClick={onStartFullExamMock}
-          className="flex min-h-14 w-full items-center justify-between gap-3 py-4 text-left transition-colors hover:bg-surface/60"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="text-base font-semibold text-foreground">
-              {UI_COPY.activities.fullExamMock.title}
-            </p>
-            <p className="mt-1 text-sm leading-snug text-secondary">
-              {UI_COPY.activities.fullExamMock.guidance}
-            </p>
-          </div>
-          <ChevronRight
-            aria-hidden="true"
-            className="h-5 w-5 shrink-0 text-muted-foreground"
-          />
-        </button>
-
-        {/* 5. Saved questions */}
+        {/* 4. Saved questions */}
         <button
           type="button"
           onClick={() => onSubViewChange('saved')}
@@ -533,6 +781,50 @@ export function PracticeView({
           />
         </button>
       </div>
+
+      {/* Native Confirm Dialog for Discarding an Active Exam Draft */}
+      <dialog
+        ref={discardDialogRef}
+        aria-labelledby={discardDialogTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onPointerDown={handleDialogPointerDown}
+        onPointerUp={handleDialogPointerUp}
+        className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-border-strong bg-surface p-5 text-foreground shadow-2xl"
+      >
+        <h2
+          id={discardDialogTitleId}
+          className="text-lg font-bold text-foreground"
+        >
+          Discard active exam draft?
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-secondary">
+          Your unfinished answers in this{' '}
+          {examDraft?.mode === 'checkpoint'
+            ? 'Cold Checkpoint'
+            : 'Exam Simulation'}{' '}
+          will be permanently discarded without scoring.
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => discardDialogRef.current?.close()}
+            className="min-h-11 rounded-xl border border-border-subtle bg-canvas px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-surface-elevated"
+          >
+            Keep draft
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              discardDialogRef.current?.close();
+              onDiscardExamDraft();
+            }}
+            className="min-h-11 rounded-xl bg-danger px-3 py-2 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
+          >
+            Discard
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

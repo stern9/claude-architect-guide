@@ -1,29 +1,44 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALL_QUESTIONS, BASE_PRACTICE_QUESTIONS, SEALED_QUESTIONS, getQuestionById } from '../../data';
+import { MOCK_SCENARIO_DRAWS, SLOT_MANIFEST } from '../../data/slot-manifest';
 import {
   CONTENT_PACK_VERSION,
   DOMAINS,
   SCENARIOS,
+  ProgressBackupSchema,
+  getQuestionFamilyId,
   type AttemptRecord,
+  type ExamDraft,
+  type ExamResult,
   type QuestionItem,
 } from '../../types/content';
 import {
+  buildColdCheckpoint,
+  buildExamSimulation,
   buildScenarioSprint,
   buildSmartQueue,
+  buildTrapDrill,
   clearAllProgress,
   computeReadiness,
   evaluateAnswer,
   exportProgressBackup,
+  exportProgressJson,
+  finalizeExamSession,
   formatBackupImportError,
   importProgressBackup,
+  importProgressJson,
   isStorageVolatile,
   isTaskDue,
   loadAllProgress,
+  practicePool,
   requestPersistentStorage,
   saveAttempt,
+  saveExamDraft,
   saveTaskFsrs,
   scheduleTaskReview,
+  scoreExamDraft,
   suggestRating,
   toggleBriefCompleted,
   toggleLabCompleted,
@@ -84,8 +99,62 @@ function attempt(
   };
 }
 
+const examFields = {
+  mode: 'checkpoint',
+  startedAt: yesterday.toISOString(),
+  questionIds: ['question-1'],
+  drawnScenarios: [SCENARIOS[0].id],
+  contentVersion: CONTENT_PACK_VERSION,
+} as const;
+
+const draft: ExamDraft = {
+  ...examFields,
+  questionIds: [...examFields.questionIds],
+  drawnScenarios: [...examFields.drawnScenarios],
+  deadlineAt: tomorrow.toISOString(),
+  answers: { 'question-1': ['A'] },
+  flags: ['question-1'],
+  position: 0,
+  attemptIds: { 'question-1': 'checkpoint-attempt' },
+};
+
+const result: ExamResult = {
+  ...examFields,
+  questionIds: [...examFields.questionIds],
+  drawnScenarios: [...examFields.drawnScenarios],
+  id: 'checkpoint-result',
+  completedAt: now.toISOString(),
+  durationMs: now.getTime() - yesterday.getTime(),
+  totalQuestions: 1,
+  correctCount: 1,
+  answeredCount: 1,
+  blankCount: 0,
+  domainBreakdown: { [DOMAINS[0].id]: { correct: 1, total: 1 } },
+};
+
+const emptyExamProgress = { examDraft: null, examResults: [], checkpointReleased: false };
+
 const taskIds = [7, 5, 6, 6, 6].flatMap((count, domain) =>
   Array.from({ length: count }, (_, index) => `${domain + 1}.${index + 1}`),
+);
+const mockTimeMs = 120 * 60 * 1000;
+const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+
+function mockResult(overrides: Partial<ExamResult> = {}): ExamResult {
+  return {
+    ...result,
+    id: 'mock-result',
+    mode: 'mock',
+    totalQuestions: 60,
+    correctCount: 51,
+    answeredCount: 60,
+    durationMs: mockTimeMs,
+    ...overrides,
+  };
+}
+
+const slotQuestions = SLOT_MANIFEST.map(({ id, taskId, domainId, scenarioId, pool, selectCount }) =>
+  question(id, { taskId, domainId, scenarioId, pool, selectCount }),
 );
 
 describe('answer scoring', () => {
@@ -129,6 +198,24 @@ describe('answer scoring', () => {
       missedTraps: [primaryTrap],
     });
   });
+
+  it.each([60, 30])('scores blanks and incomplete selections against all %i exam items', (total) => {
+    const base = question('multi');
+    const items = Array.from({ length: total }, (_, index) => question(`exam-${index}`));
+    items[1] = {
+      ...base,
+      selectCount: 2,
+      options: base.options.map((option) => option.id === 'D' ? { ...option, isCorrect: true } : option),
+    };
+    const score = scoreExamDraft(items, { [items[0].id]: ['A'], [base.id]: ['A'], [items[2].id]: ['B'] });
+    expect(score).toMatchObject({
+      correctCount: 1, answeredCount: 2, blankCount: total - 2,
+      domainBreakdown: { [DOMAINS[0].id]: { correct: 1, total } },
+    });
+    expect(score.perQuestion).toHaveLength(total);
+    expect(score.perQuestion[1]).toMatchObject({ selected: ['A'], isComplete: false, isCorrect: false });
+    expect(score.perQuestion[3]).toMatchObject({ selected: [], isComplete: false, isCorrect: false });
+  });
 });
 
 describe('FSRS reviews', () => {
@@ -147,6 +234,14 @@ describe('FSRS reviews', () => {
 
     const lapse = scheduleTaskReview(next, '1.1', 'again', new Date(next.due));
     expect(lapse.lapses).toBe(next.lapses + 1);
+  });
+
+  it('clamps review timestamps when the device clock moves behind lastReview', () => {
+    const first = scheduleTaskReview(undefined, '1.1', 'good', tomorrow);
+    const earlier = new Date(tomorrow.getTime() - 60_000);
+    const clamped = scheduleTaskReview(first, '1.1', 'good', earlier);
+    expect(clamped.reps).toBe(2);
+    expect(clamped.lastReview).toBe(first.lastReview);
   });
 
   it('suggests ratings from correctness and pacing', () => {
@@ -180,6 +275,7 @@ describe('study queues', () => {
         attempt('old-miss', oldMiss, { isCorrect: false, timestamp: '2026-11-01T12:00:00Z' }),
         attempt('recovered', recovered, { timestamp: now.toISOString() }),
         attempt('recovered-miss', recovered, { isCorrect: false }),
+        attempt('not-due', noReview),
       ],
       10,
       now,
@@ -206,12 +302,102 @@ describe('study queues', () => {
     const second = question('second');
     const third = question('third', { scenarioId: SCENARIOS[1].id });
     const excluded = question('excluded', { scenarioId: SCENARIOS[2].id });
+    const ties = [0.1, 0.9, 0.2];
     expect(buildScenarioSprint(
       [first, second, excluded, third],
       [first.scenarioId, third.scenarioId],
-      2,
+      2, [], () => ties.shift()!,
     )).toEqual([first, third]);
     expect(buildScenarioSprint([first], [], 2)).toEqual([]);
+  });
+
+  it('reaches new items in caught-up tasks and orders filtered drills by latest exposure', () => {
+    const recent = question('recent');
+    const old = question('old');
+    const unseen = question('unseen');
+    const attempts = [
+      attempt('recent', recent), attempt('old', old, { timestamp: '2026-11-01T00:00:00Z' }),
+      attempt('older', recent, { timestamp: '2026-10-01T00:00:00Z' }),
+    ];
+    const pool = [recent, old, unseen];
+    expect(buildScenarioSprint(pool, [unseen.scenarioId], 3, attempts, () => 0)).toEqual([unseen, old, recent]);
+    expect(buildTrapDrill(pool, distractorTrap, 3, attempts, () => 0)).toEqual([unseen, old, recent]);
+    const state = scheduleTaskReview(undefined, unseen.taskId, 'good', now);
+    expect(buildSmartQueue(pool, { [unseen.taskId]: state }, attempts, 5, now)).toEqual([unseen]);
+  });
+
+  it('credits the current task when selecting an alternative for a reclassified miss', () => {
+    const flipped = getQuestionById('q-4-5-batch-flipped')!;
+    const alternative = question('batch-alternative', { taskId: '4.5', domainId: flipped.domainId });
+    const unrelated = question('legacy-task', { taskId: '4.3', domainId: flipped.domainId });
+    const miss = attempt('legacy-miss', flipped, { taskId: '4.3', isCorrect: false });
+    expect(buildSmartQueue([unrelated, flipped, alternative], {}, [miss], 1, now)).toEqual([alternative]);
+  });
+
+  it('keeps sealed items out of unapproved pools and lets released pools include them', () => {
+    const locked = practicePool({ checkpointReleased: false });
+    const released = practicePool({ checkpointReleased: true });
+    expect(locked.some(({ pool }) => pool === 'sealed')).toBe(false);
+    expect(released.filter(({ pool }) => pool === 'sealed')).toEqual(SEALED_QUESTIONS);
+
+    // Use a manifest fixture even while checkpoint authoring is in progress.
+    const sealed = slotQuestions.find(({ pool }) => pool === 'sealed')!;
+    released.push(sealed);
+    const raw = [...ALL_QUESTIONS, sealed];
+    expect(buildScenarioSprint(raw, [sealed.scenarioId], raw.length)).not.toContain(sealed);
+    expect(buildTrapDrill(raw, sealed.primaryTrap, raw.length)).not.toContain(sealed);
+    expect(buildSmartQueue(raw, {}, [], raw.length)).not.toContain(sealed);
+    const draw = [...MOCK_SCENARIO_DRAWS.find((draw) => draw.includes(sealed.scenarioId))!];
+    expect(buildExamSimulation([sealed], { drawnScenarios: draw }).questions).toEqual([]);
+    expect(buildScenarioSprint(released, [sealed.scenarioId], released.length)).toContain(sealed);
+    expect(buildTrapDrill(released, sealed.primaryTrap, released.length)).toContain(sealed);
+    expect(buildSmartQueue(released, {}, [], released.length)).toContain(sealed);
+  });
+});
+
+describe('exam question sets', () => {
+  it('solves all 15 four-scenario draws with exact domain quotas and contiguous scenario blocks', () => {
+    const pool = [...BASE_PRACTICE_QUESTIONS, ...slotQuestions.filter(({ pool }) => pool === 'practice')];
+    expect(pool).toHaveLength(120);
+    expect(MOCK_SCENARIO_DRAWS).toHaveLength(15);
+    for (const draw of MOCK_SCENARIO_DRAWS) {
+      const { questions, drawnScenarios } = buildExamSimulation(pool, { drawnScenarios: [...draw], rng: () => 0 });
+      expect(drawnScenarios).toEqual(draw);
+      expect(questions).toHaveLength(60);
+      expect(new Set(questions.map(({ id }) => id)).size).toBe(60);
+      expect(new Set(questions.map(getQuestionFamilyId)).size).toBe(60);
+      expect(questions.every(({ variant }) => variant !== 'flipped')).toBe(true);
+      expect(questions.map(({ scenarioId }) => scenarioId)).toEqual(draw.flatMap((id) => Array(15).fill(id)));
+      expect(DOMAINS.map(({ id }) => questions.filter(({ domainId }) => domainId === id).length))
+        .toEqual([16, 11, 12, 12, 9]);
+    }
+  });
+
+  it('maximizes a partial draw within quotas and prefers unseen items in each cell', () => {
+    const [first, second, third, fourth, outside] = SCENARIOS.map(({ id }) => id);
+    const shared = question('shared-first', { scenarioId: first, pairId: 'shared' });
+    const relocated = question('shared-second', { scenarioId: second, pairId: 'shared' });
+    const recent = question('recent', { scenarioId: first });
+    const older = question('older', { scenarioId: first });
+    const fillers = Array.from({ length: 14 }, (_, index) => question(`unseen-${index}`, { scenarioId: first }));
+    const pool = [shared, recent, older, ...fillers, relocated, question('outside', { scenarioId: outside })];
+    const { questions } = buildExamSimulation(pool, {
+      drawnScenarios: [first, second, third, fourth],
+      rng: () => 0,
+      attempts: [attempt('recent', recent, { timestamp: now.toISOString() }), attempt('older', older)],
+    });
+    expect(questions).toHaveLength(16);
+    expect(questions.slice(0, 14)).toEqual(expect.arrayContaining(fillers));
+    expect(questions.slice(14)).toEqual([older, relocated]);
+  });
+
+  it('groups all 30 sealed items into six checkpoint scenario blocks', () => {
+    const { drawnScenarios, questions } = buildColdCheckpoint(slotQuestions, () => 0);
+    expect(drawnScenarios).toEqual(SCENARIOS.map(({ id }) => id));
+    expect(questions).toHaveLength(30);
+    expect(questions.every(({ pool }) => pool === 'sealed')).toBe(true);
+    expect(questions.map(({ scenarioId }) => scenarioId))
+      .toEqual(drawnScenarios.flatMap((id) => Array(5).fill(id)));
   });
 });
 
@@ -257,12 +443,15 @@ describe('readiness', () => {
         elapsedMs: [30_000, 90_000, 120_000, 240_000][index],
       }),
     );
-    const summary = computeReadiness(attempts, taskIds, ['1.1', '1.1'], ['lab-1']);
+    const simulations = [60_000, 105_000, 195_000].map((pace, index) =>
+      mockResult({ id: `timed-${index}`, durationMs: pace * 60 }),
+    );
+    const summary = computeReadiness(attempts, taskIds, ['1.1', '1.1'], ['lab-1'], simulations);
     expect(summary).toMatchObject({
       allDraws: 15,
       testedDraws: 1,
       worstDraw: { accuracy: 0.5, untestedScenarioIds: [] },
-      pacing: { medianMs: 105_000, meanMs: 120_000, targetMs: 120_000 },
+      pacing: { medianMs: 105_000, meanMs: 120_000, targetMs: 120_000, simulationCount: 3 },
       completedBriefCount: 1,
       completedLabCount: 1,
       missFingerprint: [
@@ -272,27 +461,100 @@ describe('readiness', () => {
     });
     expect(summary.draws.filter(({ accuracy }) => accuracy === null)).toHaveLength(14);
     expect(computeReadiness(attempts.slice(0, 3), taskIds, [], []).worstDraw).toBeNull();
+    expect(computeReadiness(attempts).pacing).toMatchObject({ medianMs: 0, meanMs: 0, simulationCount: 0 });
   });
 
-  it('requires coverage of all 30 tasks, sufficient unseen accuracy in each domain and target pace', () => {
-    const attempts = taskIds.map((taskId, index) =>
-      attempt(`attempt-${index}`, question(`question-${index}`, {
+  function coldAttempts(): AttemptRecord[] {
+    return Array.from({ length: 51 }, (_, index) => {
+      const taskId = taskIds[(index + 29) % taskIds.length];
+      return attempt(`cold-${index}`, question(`first-exposure-${index}`, {
         taskId,
         domainId: DOMAINS[Number(taskId[0]) - 1].id,
         scenarioId: SCENARIOS[index % SCENARIOS.length].id,
-      }), { elapsedMs: 120_000 }),
-    );
-    expect(computeReadiness(attempts, taskIds, [], []).status).toBe('exam-ready');
-    expect(computeReadiness(attempts.slice(0, 29), taskIds, [], []).status).toBe('progressing');
-    expect(computeReadiness(attempts.slice(0, 14), taskIds, [], []).status).toBe('building');
-    expect(computeReadiness(
-      attempts.map((record) => ({ ...record, isCorrect: !['2.1', '2.2'].includes(record.taskId) })),
-      taskIds, [], [],
-    ).status).toBe('progressing');
-    expect(computeReadiness(
-      attempts.map((record) => ({ ...record, elapsedMs: 121_000 })),
-      taskIds, [], [],
-    ).status).toBe('progressing');
+      }), {
+        timestamp: new Date(yesterday.getTime() + index * 1_000).toISOString(),
+        mode: index === 50 ? 'checkpoint' : 'daily',
+        guessed: index <= 10,
+      });
+    });
+  }
+
+  it('requires 30 tasks, a passing timed simulation, and 40 correct recent first exposures for cold readiness', () => {
+    const attempts = coldAttempts();
+    const readiness = (records: AttemptRecord[], exams: ExamResult[]) => computeReadiness(records, taskIds, [], [], exams);
+    const passed = mockResult();
+    const summary = readiness(attempts, [passed]);
+    expect(summary).toMatchObject({
+      status: 'exam-ready',
+      readinessTier: 'ready-cold',
+      checklist: { allTasksAttempted: true, latestSimulationPassed: true, firstExposureTargetMet: true },
+      last50FirstExposures: { count: 50, correct: 40, accuracy: 0.8 },
+    });
+    expect(summary.last50FirstExposures.attempts[0]).toMatchObject({ mode: 'checkpoint' });
+    expect(summary.last50FirstExposures.attempts.at(-1)?.id).toBe('cold-1');
+    expect(readiness(attempts.filter(({ taskId }) => taskId !== '5.6'), [passed]).readinessTier).toBe('building');
+    expect(readiness(attempts.slice(2), [passed]).checklist.firstExposureTargetMet).toBe(false);
+    expect(readiness(attempts, [{ ...passed, durationMs: mockTimeMs + 1 }]).readinessTier).toBe('building');
+    expect(readiness(attempts, [{ ...passed, correctCount: 50 }]).readinessTier).toBe('building');
+    expect(readiness([...attempts.slice(0, 50), { ...attempts[50], guessed: true }], [passed]))
+      .toMatchObject({ readinessTier: 'building', last50FirstExposures: { count: 50, correct: 39 } });
+  });
+
+  it('requires the two latest timed passing mocks to be separated by at least three days for retained readiness', () => {
+    const attempts = coldAttempts().slice(0, 30);
+    const recent = mockResult();
+    const older = mockResult({ id: 'older', completedAt: new Date(now.getTime() - threeDaysMs).toISOString() });
+    const readiness = (...exams: ExamResult[]) => computeReadiness(attempts, taskIds, [], [], exams);
+    expect(readiness(older, recent)).toMatchObject({
+      readinessTier: 'ready-retained',
+      checklist: { twoLatestSimulationsPassed: true, simulationsSpaced: true, simulationGapMs: threeDaysMs },
+    });
+    expect(readiness(recent, { ...older, completedAt: new Date(now.getTime() - threeDaysMs + 1).toISOString() }).readinessTier)
+      .toBe('building');
+    expect(readiness(recent, { ...older, correctCount: 50 }).readinessTier).toBe('building');
+    expect(readiness(recent, { ...older, totalQuestions: 59 }).readinessTier).toBe('building');
+    const intervening = mockResult({ id: 'failed', correctCount: 50, completedAt: yesterday.toISOString() });
+    expect(readiness(older, recent, intervening).readinessTier).toBe('building');
+  });
+
+  it('joins current metadata and deduplicates variants using the earliest attempt in the family', () => {
+    const flipped = getQuestionById('q-4-5-batch-flipped')!;
+    const base = BASE_PRACTICE_QUESTIONS.find((item) => item.pairId === flipped.pairId && item.id !== flipped.id)!;
+    const stale = attempt('legacy', flipped, { taskId: '4.3', domainId: DOMAINS[0].id, scenarioId: SCENARIOS[0].id });
+    const first = computeReadiness([stale], ['4.3', '4.5']);
+    expect(computeReadiness([stale], ['4.3']).coveredTasks).toBe(0);
+    expect(first.coveredTasks).toBe(1);
+    expect(first.last50FirstExposures.attempts[0]).toMatchObject({
+      taskId: '4.5', domainId: flipped.domainId, scenarioId: flipped.scenarioId,
+    });
+
+    const retry = attempt('retry', base, { timestamp: now.toISOString() });
+    const summary = computeReadiness([retry, { ...stale, guessed: true }]);
+    expect(summary.last50FirstExposures).toMatchObject({ count: 1, correct: 0, attempts: [{ id: stale.id }] });
+    expect(summary.domainStats[flipped.domainId]).toMatchObject({ attemptCount: 2, hasEnoughEvidence: false });
+    expect(summary.scenarioStats[flipped.scenarioId].hasEnoughEvidence).toBe(false);
+  });
+
+  it.each([[26, 'strong'], [23, 'inconclusive'], [20, 'not-yet']] as const)(
+    'reports a %i/30 checkpoint as %s without affecting readiness',
+    (correctCount, band) => {
+      const checkpoint = { ...result, totalQuestions: 30, correctCount };
+      const summary = computeReadiness(coldAttempts(), taskIds, [], [], [checkpoint, mockResult()]);
+      expect(summary.checkpointSummary).toEqual({ completed: true, correct: correctCount, total: 30, band });
+      expect(summary.readinessTier).toBe('ready-cold');
+    },
+  );
+
+  it('uses the provided question pool for coverage and marks eight first exposures as enough evidence', () => {
+    const items = Array.from({ length: 8 }, (_, index) => question(`diagnostic-${index}`));
+    const attempts = items.map((item) => attempt(item.id, item));
+    const summary = computeReadiness(attempts, taskIds, [], [], [], items);
+    expect(summary).toMatchObject({
+      totalTasks: 1,
+      checkpointSummary: { completed: false, correct: 0, total: 30, band: null },
+    });
+    expect(summary.domainStats[DOMAINS[0].id].hasEnoughEvidence).toBe(true);
+    expect(summary.scenarioStats[SCENARIOS[0].id].hasEnoughEvidence).toBe(true);
   });
 });
 
@@ -322,10 +584,12 @@ describe('offline progress', () => {
       completedLabIds: ['lab-1'],
       flaggedQuestionIds: ['question-1'],
       completedLabSteps: {},
+      ...emptyExamProgress,
     });
     await clearAllProgress();
     expect(await loadAllProgress()).toEqual({
       attempts: [], fsrsByTask: {}, completedBriefIds: [], completedLabIds: [], flaggedQuestionIds: [], completedLabSteps: {},
+      ...emptyExamProgress,
     });
   });
 
@@ -379,6 +643,7 @@ describe('offline progress', () => {
       completedLabIds: [],
       flaggedQuestionIds: ['question-1'],
       completedLabSteps: { 'lab-1': [0, 1], 'lab-2': [2] },
+      ...emptyExamProgress,
     });
     await clearAllProgress();
     expect((await loadAllProgress()).completedLabSteps).toEqual({});
@@ -392,7 +657,7 @@ describe('offline progress', () => {
   });
 
   it('imports older v1 backups that omit lab steps', async () => {
-    const backup = exportProgressBackup(await loadAllProgress());
+    const backup = { ...exportProgressBackup(await loadAllProgress()), schemaVersion: 1 };
     delete backup.completedLabSteps;
     expect(await importProgressBackup(JSON.stringify(backup))).toEqual({
       importedAttempts: 0, mergedTasks: 0,
@@ -414,7 +679,7 @@ describe('offline progress', () => {
       completedLabSteps: {},
     });
     await expect(importProgressBackup('{invalid')).rejects.toThrow();
-    await expect(importProgressBackup(JSON.stringify({ ...backup, schemaVersion: 2 }))).rejects.toThrow();
+    await expect(importProgressBackup(JSON.stringify({ ...backup, schemaVersion: 3 }))).rejects.toThrow();
     await expect(importProgressBackup(JSON.stringify({
       ...backup,
       attempts: [...backup.attempts, { ...backup.attempts[0], elapsedMs: -1 }],
@@ -478,6 +743,110 @@ describe('offline progress', () => {
     await storage.toggleLabStep('lab-1', 0);
     expect(storage.isStorageVolatile()).toBe(true);
     expect((await storage.loadAllProgress()).completedLabSteps).toEqual({ 'lab-1': [0] });
+  });
+
+  it('upgrades a v1 backup to a v2 export and preserves legacy sprint attempts', async () => {
+    const legacyVersion = '2026.11.30-v1.1-full';
+    const legacyAttempt = attempt('legacy-sprint', undefined, { mode: 'sprint', contentVersion: legacyVersion });
+    await importProgressJson(JSON.stringify({
+      schemaVersion: 1,
+      exportedAt: now.toISOString(),
+      contentVersion: legacyVersion,
+      attempts: [legacyAttempt],
+      fsrsByTask: {},
+      completedBriefIds: [],
+      completedLabIds: [],
+      flaggedQuestionIds: [],
+    }));
+    await saveExamDraft(draft);
+    const progress = await loadAllProgress();
+    expect(progress.examDraft).toEqual(draft);
+    const json = exportProgressJson(progress);
+    expect(JSON.parse(json)).not.toHaveProperty('examDraft');
+    expect(ProgressBackupSchema.parse(JSON.parse(json))).toMatchObject({
+      schemaVersion: 2,
+      contentVersion: CONTENT_PACK_VERSION,
+      attempts: [legacyAttempt],
+      examResults: [],
+      checkpointReleased: false,
+    });
+  });
+
+  it.each(['IndexedDB', 'memory'])('merges v2 results and unlock status in %s while preserving an active draft', async (backend) => {
+    if (backend === 'memory') vi.stubGlobal('indexedDB', undefined);
+
+    const guessed = attempt('guessed', undefined, { mode: 'checkpoint', guessed: true });
+    const backup = {
+      ...exportProgressBackup(await loadAllProgress()),
+      attempts: [guessed],
+      examResults: [result, { ...result, correctCount: 0 }],
+      checkpointReleased: true,
+    };
+    await saveExamDraft(draft);
+    await importProgressJson(JSON.stringify(backup));
+    await importProgressJson(JSON.stringify({
+      ...backup,
+      examResults: [{ ...result, correctCount: 0 }, { ...result, id: 'mock-2', mode: 'mock' }],
+      checkpointReleased: false,
+    }));
+    const progress = await loadAllProgress();
+    expect(progress).toMatchObject({
+      attempts: [guessed],
+      examDraft: draft,
+      examResults: [result, { ...result, id: 'mock-2', mode: 'mock' }],
+      checkpointReleased: true,
+    });
+    expect(JSON.parse(exportProgressJson(progress))).toMatchObject({
+      schemaVersion: 2,
+      attempts: [guessed],
+      examResults: progress.examResults,
+      checkpointReleased: true,
+    });
+  });
+
+  it.each(['IndexedDB', 'memory'])('finalizes concurrently and ignores stale retries in %s', async (backend) => {
+    if (backend === 'memory') vi.stubGlobal('indexedDB', undefined);
+
+    await saveExamDraft(draft);
+    expect((await loadAllProgress()).examDraft).toEqual(draft);
+    const answered = attempt(draft.attemptIds['question-1'], undefined, { mode: 'checkpoint', guessed: false });
+    const state = scheduleTaskReview(undefined, answered.taskId, 'good', now);
+    const completion = { attempts: [answered], fsrsUpdates: [state], result, releaseCheckpoint: true };
+    for (const progress of await Promise.all([finalizeExamSession(completion), finalizeExamSession(completion)])) {
+      expect(progress).toMatchObject({
+        attempts: [answered],
+        fsrsByTask: { [state.taskId]: state },
+        examDraft: null,
+        examResults: [result],
+        checkpointReleased: true,
+      });
+    }
+
+    const nextDraft: ExamDraft = { ...draft, mode: 'mock', answers: {} };
+    const nextReview = scheduleTaskReview(state, state.taskId, 'again', tomorrow);
+    await saveExamDraft(nextDraft);
+    await saveTaskFsrs(nextReview);
+    expect(await finalizeExamSession(completion)).toMatchObject({
+      examDraft: nextDraft,
+      fsrsByTask: { [state.taskId]: nextReview },
+      examResults: [result],
+    });
+    await saveExamDraft(null);
+    expect((await loadAllProgress()).examDraft).toBeNull();
+  });
+
+  it('rolls back earlier IndexedDB writes if finalizing an exam fails partway through', async () => {
+    await saveExamDraft(draft);
+    const previous = await loadAllProgress();
+    const answered = attempt(draft.attemptIds['question-1'], undefined, { mode: 'checkpoint' });
+    const state = scheduleTaskReview(undefined, answered.taskId, 'good', now);
+    await expect(finalizeExamSession({
+      attempts: [answered],
+      fsrsUpdates: [state, { ...state, taskId: undefined! }],
+      result,
+      releaseCheckpoint: true,
+    })).rejects.toMatchObject({ name: 'DataError' });
+    expect(await loadAllProgress()).toEqual(previous);
   });
 
   it('requests persistent storage when supported and returns false on rejection', async () => {

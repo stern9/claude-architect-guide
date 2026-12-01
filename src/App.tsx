@@ -10,11 +10,15 @@ import {
 import { registerSW } from 'virtual:pwa-register';
 import { X } from 'lucide-react';
 import {
+  CONTENT_PACK_VERSION,
   DOMAINS,
   SCENARIOS,
   TRAP_LABELS,
   type AttemptRecord,
   type DomainId,
+  type ExamDraft,
+  type ExamMode,
+  type ExamResult,
   type FlipPair,
   type QuestionItem,
   type ScenarioId,
@@ -24,19 +28,28 @@ import {
 } from './types/content';
 import { UI_COPY } from './copy';
 import {
-  ALL_QUESTIONS,
   ALL_TASK_BRIEFS,
+  SEALED_QUESTIONS,
+  getQuestionById,
   getTaskBrief,
 } from './data';
 import {
+  buildColdCheckpoint,
+  buildExamSimulation,
   buildScenarioSprint,
   buildSmartQueue,
+  buildTrapDrill,
   computeReadiness,
+  finalizeExamSession,
   isStorageVolatile,
   isTaskDue,
   loadAllProgress,
+  practicePool,
   saveAttempt,
+  saveExamDraft,
   saveTaskFsrs,
+  scheduleTaskReview,
+  scoreExamDraft,
   toggleBriefCompleted,
   toggleLabCompleted,
   toggleLabStep,
@@ -49,6 +62,7 @@ import type { LearnSubTab } from './components/LearnView';
 import type { ReviewSubTab } from './components/DriftTrapsView';
 import type { PracticeSubView } from './components/PracticeView';
 import type { SessionMode } from './components/QuestionSession';
+import type { FinalizedExamPayload } from './components/ExamSession';
 import { TodayView } from './components/TodayView';
 
 const BackupDrawer = lazy(() =>
@@ -89,9 +103,16 @@ const QuestionSession = lazy(() =>
     default: m.QuestionSession,
   })),
 );
+const ExamSession = lazy(() =>
+  import('./components/ExamSession').then((m) => ({
+    default: m.ExamSession,
+  })),
+);
 
 const ALL_TASK_IDS = ALL_TASK_BRIEFS.map((b) => b.id);
 const STARTER_HIDDEN_KEY = 'ccarf-guide-starter-dismissed-v1';
+const SIMULATION_DURATION_MS = 120 * 60 * 1000;
+const CHECKPOINT_DURATION_MS = 60 * 60 * 1000;
 
 const INITIAL_PROGRESS: Progress = {
   attempts: [],
@@ -100,6 +121,9 @@ const INITIAL_PROGRESS: Progress = {
   completedLabIds: [],
   flaggedQuestionIds: [],
   completedLabSteps: {},
+  examDraft: null,
+  examResults: [],
+  checkpointReleased: false,
 };
 
 type TodaySheet = 'none' | 'progress' | 'guide';
@@ -109,6 +133,12 @@ interface ActiveSession {
   queue: QuestionItem[];
   mode: SessionMode;
   title: string;
+}
+
+interface ActiveExam {
+  key: number;
+  initialDraft: ExamDraft;
+  initialFinalized?: FinalizedExamPayload | null;
 }
 
 interface NavSnapshot {
@@ -122,6 +152,17 @@ interface NavSnapshot {
   reviewSubTab: ReviewSubTab;
   practiceSubView: PracticeSubView;
   hasSession: boolean;
+  hasExam: boolean;
+}
+
+function makeAttemptId(): string {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID();
+  }
+  return `att-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 function readStarterHidden(): boolean {
@@ -140,66 +181,79 @@ function writeStarterHidden(hidden: boolean): void {
   }
 }
 
-function shuffleArray<T>(items: readonly T[]): T[] {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
+function buildFinalizeArtifacts(
+  draft: ExamDraft,
+  currentFsrs: Record<string, TaskFsrsState>,
+) {
+  const questions = draft.questionIds
+    .map((id) => getQuestionById(id))
+    .filter((q): q is QuestionItem => Boolean(q));
+  const score = scoreExamDraft(questions, draft.answers);
+
+  const nowMs = Date.now();
+  const completedAt = new Date(nowMs).toISOString();
+  const effectiveEndMs = Math.min(nowMs, Date.parse(draft.deadlineAt));
+  const durationMs = Math.max(0, effectiveEndMs - Date.parse(draft.startedAt));
+  const perItemElapsedMs =
+    questions.length > 0 ? Math.round(durationMs / questions.length) : 0;
+
+  const attempts: AttemptRecord[] = score.perQuestion.map((item) => ({
+    id: draft.attemptIds[item.question.id] ?? makeAttemptId(),
+    questionId: item.question.id,
+    taskId: item.question.taskId,
+    domainId: item.question.domainId,
+    scenarioId: item.question.scenarioId,
+    selectedOptionIds: [...item.selected],
+    correctOptionIds: item.question.options
+      .filter((opt) => opt.isCorrect)
+      .map((opt) => opt.id),
+    isCorrect: item.isCorrect,
+    missedTraps: item.missedTraps,
+    elapsedMs: perItemElapsedMs,
+    mode: draft.mode,
+    contentVersion: draft.contentVersion,
+    timestamp: completedAt,
+  }));
+
+  const taskAllCorrect = new Map<string, boolean>();
+  for (const item of score.perQuestion) {
+    const prev = taskAllCorrect.get(item.question.taskId) ?? true;
+    taskAllCorrect.set(item.question.taskId, prev && item.isCorrect);
   }
-  return copy;
-}
-
-function buildMockExamQueue(questions: readonly QuestionItem[]): {
-  queue: QuestionItem[];
-  drawnScenarios: ScenarioId[];
-} {
-  const shuffledScenarios = shuffleArray(SCENARIOS.map((s) => s.id));
-  const drawnScenarios = shuffledScenarios.slice(0, 4);
-  const drawnSet = new Set<ScenarioId>(drawnScenarios);
-
-  const primaryPool = shuffleArray(
-    questions.filter((q) => drawnSet.has(q.scenarioId)),
+  const reviewDate = new Date(nowMs);
+  const fsrsUpdates: TaskFsrsState[] = [...taskAllCorrect.entries()].map(
+    ([taskId, allRight]) =>
+      scheduleTaskReview(
+        currentFsrs[taskId],
+        taskId,
+        allRight ? 'good' : 'again',
+        reviewDate,
+      ),
   );
 
-  let selectedPool: QuestionItem[];
-  if (primaryPool.length >= 60) {
-    // Select 60 items weighted toward the 5 blueprint targetMockItems (16/11/12/12/9)
-    const picked: QuestionItem[] = [];
-    const pickedIds = new Set<string>();
-    for (const domain of DOMAINS) {
-      const domainMatches = primaryPool.filter(
-        (q) => q.domainId === domain.id && !pickedIds.has(q.id),
-      );
-      for (const item of domainMatches.slice(0, domain.targetMockItems)) {
-        picked.push(item);
-        pickedIds.add(item.id);
-      }
-    }
-    for (const item of primaryPool) {
-      if (picked.length >= 60) break;
-      if (!pickedIds.has(item.id)) {
-        picked.push(item);
-        pickedIds.add(item.id);
-      }
-    }
-    selectedPool = picked;
-  } else {
-    // Top up from remaining scenarios if 4-scenario pool has fewer than 60 items
-    const remainder = shuffleArray(
-      questions.filter((q) => !drawnSet.has(q.scenarioId)),
-    );
-    selectedPool = [...primaryPool, ...remainder].slice(0, 60);
-  }
+  const result: ExamResult = {
+    id: `exam-${draft.mode}-${draft.startedAt}`,
+    mode: draft.mode,
+    startedAt: draft.startedAt,
+    completedAt,
+    durationMs,
+    questionIds: [...draft.questionIds],
+    drawnScenarios: [...draft.drawnScenarios],
+    contentVersion: draft.contentVersion,
+    totalQuestions: questions.length,
+    correctCount: score.correctCount,
+    answeredCount: score.answeredCount,
+    blankCount: score.blankCount,
+    domainBreakdown: score.domainBreakdown,
+  };
 
-  const allRepresentedScenarios = [
-    ...new Set(selectedPool.map((q) => q.scenarioId)),
-  ];
-  const interleaved = buildScenarioSprint(
-    selectedPool,
-    allRepresentedScenarios,
-    60,
-  );
-  return { queue: interleaved, drawnScenarios };
+  return {
+    attempts,
+    fsrsUpdates,
+    result,
+    score,
+    releaseCheckpoint: draft.mode === 'checkpoint',
+  };
 }
 
 function LoadingStatus({ label }: { label: string }) {
@@ -219,12 +273,18 @@ export default function App() {
   const didMountFocusRef = useRef(false);
   const historyDepthRef = useRef(0);
   const ignoringPopRef = useRef(false);
+  const reconcilingDraftRef = useRef(false);
   const swUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(
     null,
   );
 
   // Storage & environment state
   const [progress, setProgress] = useState<Progress>(INITIAL_PROGRESS);
+  const progressRef = useRef<Progress>(INITIAL_PROGRESS);
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
+
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [storageActionError, setStorageActionError] = useState<string | null>(
@@ -265,20 +325,101 @@ export default function App() {
   const [activeSession, setActiveSession] = useState<ActiveSession | null>(
     null,
   );
+  const [activeExam, setActiveExam] = useState<ActiveExam | null>(null);
 
   const openBackupDrawer = useCallback(() => {
     setHasOpenedBackup(true);
     setIsBackupOpen(true);
   }, []);
 
+  const reconcileExamDraft = useCallback(
+    async (
+      loaded: Progress,
+    ): Promise<{
+      progress: Progress;
+      expiredExam?: { draft: ExamDraft; finalized: FinalizedExamPayload };
+    }> => {
+      const draft = loaded.examDraft;
+      if (!draft) return { progress: loaded };
+
+      const hasAllQuestions =
+        draft.questionIds.length > 0 &&
+        draft.questionIds.every((id) => Boolean(getQuestionById(id)));
+
+      if (draft.contentVersion !== CONTENT_PACK_VERSION || !hasAllQuestions) {
+        await saveExamDraft(null);
+        return { progress: { ...loaded, examDraft: null } };
+      }
+
+      if (Date.now() >= Date.parse(draft.deadlineAt)) {
+        const artifacts = buildFinalizeArtifacts(draft, loaded.fsrsByTask);
+        const finalizedProgress = await finalizeExamSession({
+          attempts: artifacts.attempts,
+          fsrsUpdates: artifacts.fsrsUpdates,
+          result: artifacts.result,
+          releaseCheckpoint: artifacts.releaseCheckpoint,
+        });
+        return {
+          progress: finalizedProgress,
+          expiredExam: {
+            draft,
+            finalized: {
+              result: artifacts.result,
+              score: artifacts.score,
+              timedOut: true,
+            },
+          },
+        };
+      }
+
+      return { progress: loaded };
+    },
+    [],
+  );
+
+  const openExpiredExamResults = useCallback(
+    (expiredExam: { draft: ExamDraft; finalized: FinalizedExamPayload }) => {
+      setOverlayBrief(null);
+      setSelectedBrief(null);
+      setTodaySheet('none');
+      setActiveSession(null);
+      setActiveExam({
+        key: Date.now(),
+        initialDraft: expiredExam.draft,
+        initialFinalized: expiredExam.finalized,
+      });
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
+    [],
+  );
+
   const attemptInitialLoad = useCallback(async () => {
     setLoadError(null);
     setIsLoaded(false);
     try {
-      const loaded = await loadAllProgress();
+      const raw = await loadAllProgress();
+      let loaded: Progress = raw;
+      let expiredExam:
+        | { draft: ExamDraft; finalized: FinalizedExamPayload }
+        | undefined;
+      try {
+        const reconciled = await reconcileExamDraft(raw);
+        loaded = reconciled.progress;
+        expiredExam = reconciled.expiredExam;
+      } catch (err) {
+        setStorageActionError(
+          err instanceof Error
+            ? `Couldn't finalize expired exam (${err.message}).`
+            : "Couldn't finalize expired exam.",
+        );
+      }
+      progressRef.current = loaded;
       setProgress(loaded);
       setVolatileStorage(isStorageVolatile());
       setIsLoaded(true);
+      if (expiredExam) {
+        openExpiredExamResults(expiredExam);
+      }
     } catch (err) {
       setVolatileStorage(isStorageVolatile());
       setLoadError(
@@ -288,23 +429,46 @@ export default function App() {
       );
       setIsLoaded(true);
     }
-  }, []);
+  }, [openExpiredExamResults, reconcileExamDraft]);
 
   const refreshProgress = useCallback(async () => {
-    const loaded = await loadAllProgress();
+    const raw = await loadAllProgress();
+    const { progress: loaded, expiredExam } = await reconcileExamDraft(raw);
+    progressRef.current = loaded;
     setProgress(loaded);
     setVolatileStorage(isStorageVolatile());
-  }, []);
+    if (expiredExam) {
+      openExpiredExamResults(expiredExam);
+    }
+  }, [openExpiredExamResults, reconcileExamDraft]);
 
   // Initial load, online/offline listeners, and safe PWA update registration
   useEffect(() => {
     let mounted = true;
     loadAllProgress()
-      .then((loaded) => {
+      .then(async (raw) => {
+        try {
+          return await reconcileExamDraft(raw);
+        } catch (err) {
+          if (mounted) {
+            setStorageActionError(
+              err instanceof Error
+                ? `Couldn't finalize expired exam (${err.message}).`
+                : "Couldn't finalize expired exam.",
+            );
+          }
+          return { progress: raw };
+        }
+      })
+      .then(({ progress: loaded, expiredExam }) => {
         if (!mounted) return;
+        progressRef.current = loaded;
         setProgress(loaded);
         setVolatileStorage(isStorageVolatile());
         setIsLoaded(true);
+        if (expiredExam) {
+          openExpiredExamResults(expiredExam);
+        }
       })
       .catch((err) => {
         if (!mounted) return;
@@ -374,7 +538,69 @@ export default function App() {
         );
       }
     };
-  }, []);
+  }, [openExpiredExamResults, reconcileExamDraft]);
+
+  // Background visibilitychange & deadline auto-finalize when not inside ExamSession
+  useEffect(() => {
+    if (!isLoaded || activeExam || !progress.examDraft) return;
+    const draft = progress.examDraft;
+
+    const checkBackgroundDraft = async () => {
+      if (reconcilingDraftRef.current) return;
+      const current = progressRef.current;
+      if (!current.examDraft) return;
+      const d = current.examDraft;
+      const hasAllQuestions =
+        d.questionIds.length > 0 &&
+        d.questionIds.every((id) => Boolean(getQuestionById(id)));
+      if (
+        d.contentVersion !== CONTENT_PACK_VERSION ||
+        !hasAllQuestions ||
+        Date.now() >= Date.parse(d.deadlineAt)
+      ) {
+        reconcilingDraftRef.current = true;
+        try {
+          const { progress: updated, expiredExam } =
+            await reconcileExamDraft(current);
+          progressRef.current = updated;
+          setProgress(updated);
+          setVolatileStorage(isStorageVolatile());
+          if (expiredExam) {
+            openExpiredExamResults(expiredExam);
+          }
+        } catch (err) {
+          setStorageActionError(
+            err instanceof Error
+              ? `Couldn't finalize expired exam (${err.message}).`
+              : "Couldn't finalize expired exam.",
+          );
+        } finally {
+          reconcilingDraftRef.current = false;
+        }
+      }
+    };
+
+    const remainingMs = Math.max(0, Date.parse(draft.deadlineAt) - Date.now());
+    const timer = window.setTimeout(() => {
+      void checkBackgroundDraft();
+    }, remainingMs);
+
+    const handleVisibility = () => {
+      void checkBackgroundDraft();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [
+    isLoaded,
+    activeExam,
+    progress.examDraft,
+    openExpiredExamResults,
+    reconcileExamDraft,
+  ]);
 
   // Build snapshot for browser history
   const buildSnapshot = useCallback(
@@ -389,6 +615,7 @@ export default function App() {
       reviewSubTab,
       practiceSubView,
       hasSession: Boolean(activeSession),
+      hasExam: Boolean(activeExam),
       ...overrides,
     }),
     [
@@ -401,6 +628,7 @@ export default function App() {
       reviewSubTab,
       practiceSubView,
       activeSession,
+      activeExam,
     ],
   );
 
@@ -446,6 +674,7 @@ export default function App() {
           reviewSubTab: 'drift',
           practiceSubView: 'menu',
           hasSession: false,
+          hasExam: false,
         };
         window.history.replaceState(initial, '');
       }
@@ -463,6 +692,7 @@ export default function App() {
       if (!snap || !snap.ccarfNav) {
         setOverlayBrief(null);
         setActiveSession(null);
+        setActiveExam(null);
         setSelectedBrief(null);
         setTodaySheet('none');
         setPracticeSubView('menu');
@@ -484,14 +714,17 @@ export default function App() {
       if (!snap.hasSession) {
         setActiveSession(null);
       }
+      if (!snap.hasExam) {
+        setActiveExam(null);
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Move keyboard focus to visible view's <h1> on view transitions (retries via MutationObserver for lazy Suspense views)
-  const viewFocusSignature = `${isLoaded}|${Boolean(loadError)}|${activeTab}|${todaySheet}|${selectedBrief?.id ?? ''}|${overlayBrief?.id ?? ''}|${activeSession?.key ?? ''}|${practiceSubView}`;
+  // Move keyboard focus to visible view's <h1> on view transitions
+  const viewFocusSignature = `${isLoaded}|${Boolean(loadError)}|${activeTab}|${todaySheet}|${selectedBrief?.id ?? ''}|${overlayBrief?.id ?? ''}|${activeSession?.key ?? ''}|${activeExam?.key ?? ''}|${practiceSubView}`;
   useEffect(() => {
     if (!isLoaded) return;
     if (!didMountFocusRef.current) {
@@ -554,6 +787,12 @@ export default function App() {
     };
   }, [viewFocusSignature, isLoaded]);
 
+  // Leak-free practice pool (never exposes sealed Cold Checkpoint items before release!)
+  const pool = useMemo(
+    () => practicePool({ checkpointReleased: progress.checkpointReleased }),
+    [progress.checkpointReleased],
+  );
+
   // Readiness & queue counts
   const readiness = useMemo(
     () =>
@@ -562,17 +801,21 @@ export default function App() {
         ALL_TASK_IDS,
         progress.completedBriefIds,
         progress.completedLabIds,
+        progress.examResults ?? [],
+        pool,
       ),
     [
       progress.attempts,
       progress.completedBriefIds,
       progress.completedLabIds,
+      progress.examResults,
+      pool,
     ],
   );
 
   const tasksWithQuestions = useMemo(
-    () => new Set(ALL_QUESTIONS.map((q) => q.taskId)).size,
-    [],
+    () => new Set(pool.map((q) => q.taskId)).size,
+    [pool],
   );
 
   const { dueCount, unseenCount } = useMemo(() => {
@@ -583,17 +826,15 @@ export default function App() {
     const seenQuestionIds = new Set(
       progress.attempts.map((a) => a.questionId),
     );
-    const unseen = ALL_QUESTIONS.filter(
-      (q) => !seenQuestionIds.has(q.id),
-    ).length;
+    const unseen = pool.filter((q) => !seenQuestionIds.has(q.id)).length;
 
     return {
       dueCount: due,
       unseenCount: unseen,
     };
-  }, [progress.fsrsByTask, progress.attempts]);
+  }, [progress.fsrsByTask, progress.attempts, pool]);
 
-  // Session launchers
+  // Practice session launchers
   const launchSession = (
     queue: QuestionItem[],
     mode: SessionMode,
@@ -602,12 +843,14 @@ export default function App() {
     if (queue.length === 0) return;
     pushNavHistory({
       hasSession: true,
+      hasExam: false,
       overlayBriefId: null,
       selectedBriefId: null,
     });
     setOverlayBrief(null);
     setSelectedBrief(null);
     setTodaySheet('none');
+    setActiveExam(null);
     setActiveSession({
       key: Date.now(),
       queue,
@@ -617,9 +860,143 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
+  const launchExamWithDraft = (
+    draft: ExamDraft,
+    initialFinalized: FinalizedExamPayload | null = null,
+  ) => {
+    pushNavHistory({
+      hasExam: true,
+      hasSession: false,
+      overlayBriefId: null,
+      selectedBriefId: null,
+    });
+    setOverlayBrief(null);
+    setSelectedBrief(null);
+    setTodaySheet('none');
+    setActiveSession(null);
+    setActiveExam({
+      key: Date.now(),
+      initialDraft: draft,
+      initialFinalized,
+    });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const startNewExam = async (mode: ExamMode) => {
+    setStorageActionError(null);
+    const { questions, drawnScenarios } =
+      mode === 'checkpoint'
+        ? buildColdCheckpoint(SEALED_QUESTIONS)
+        : buildExamSimulation(pool, { attempts: progress.attempts });
+
+    if (questions.length === 0) return;
+
+    const nowMs = Date.now();
+    const durationMs =
+      mode === 'checkpoint' ? CHECKPOINT_DURATION_MS : SIMULATION_DURATION_MS;
+    const attemptIds = Object.fromEntries(
+      questions.map((q) => [q.id, makeAttemptId()]),
+    );
+
+    const draft: ExamDraft = {
+      mode,
+      startedAt: new Date(nowMs).toISOString(),
+      deadlineAt: new Date(nowMs + durationMs).toISOString(),
+      questionIds: questions.map((q) => q.id),
+      drawnScenarios,
+      contentVersion: CONTENT_PACK_VERSION,
+      answers: {},
+      flags: [],
+      position: 0,
+      attemptIds,
+    };
+
+    try {
+      await saveExamDraft(draft);
+      const nextProgress: Progress = {
+        ...progressRef.current,
+        examDraft: draft,
+      };
+      progressRef.current = nextProgress;
+      setProgress(nextProgress);
+      setVolatileStorage(isStorageVolatile());
+      launchExamWithDraft(draft);
+    } catch (err) {
+      setStorageActionError(
+        err instanceof Error
+          ? `Couldn't start exam (${err.message}). Use Backup to export your progress.`
+          : "Couldn't start exam. Use Backup to export your progress.",
+      );
+    }
+  };
+
+  const handleStartExamSimulation = () => {
+    void startNewExam('mock');
+  };
+
+  const handleStartColdCheckpoint = () => {
+    if (progress.checkpointReleased || readiness.checkpointSummary.completed) {
+      return;
+    }
+    void startNewExam('checkpoint');
+  };
+
+  const handleResumeExam = () => {
+    const draft = progressRef.current.examDraft;
+    if (!draft) return;
+    launchExamWithDraft(draft);
+  };
+
+  const handleSaveExamDraft = useCallback(async (nextDraft: ExamDraft) => {
+    setProgress((prev) => {
+      const updated = { ...prev, examDraft: nextDraft };
+      progressRef.current = updated;
+      return updated;
+    });
+    try {
+      await saveExamDraft(nextDraft);
+      setVolatileStorage(isStorageVolatile());
+    } catch (err) {
+      setStorageActionError(
+        err instanceof Error
+          ? `Couldn't save exam draft (${err.message}).`
+          : "Couldn't save exam draft.",
+      );
+    }
+  }, []);
+
+  const handleFinalizeExam = useCallback(
+    async (draft: ExamDraft): Promise<FinalizedExamPayload> => {
+      const artifacts = buildFinalizeArtifacts(
+        draft,
+        progressRef.current.fsrsByTask,
+      );
+      const updated = await finalizeExamSession({
+        attempts: artifacts.attempts,
+        fsrsUpdates: artifacts.fsrsUpdates,
+        result: artifacts.result,
+        releaseCheckpoint: artifacts.releaseCheckpoint,
+      });
+      progressRef.current = updated;
+      setProgress(updated);
+      setVolatileStorage(isStorageVolatile());
+      return {
+        result: artifacts.result,
+        score: artifacts.score,
+      };
+    },
+    [],
+  );
+
+  const handleDiscardExamDraft = () => {
+    void runGuardedMutation(async () => {
+      await saveExamDraft(null);
+    });
+  };
+
   const handleStartSmartQueue = () => {
     const queue = buildSmartQueue(
-      ALL_QUESTIONS,
+      pool,
       progress.fsrsByTask,
       progress.attempts,
       5,
@@ -629,15 +1006,11 @@ export default function App() {
       return;
     }
 
-    const sortedBySoonestDue = [...ALL_QUESTIONS].sort((a, b) => {
-      const dueA = progress.fsrsByTask[a.taskId]?.due ?? '';
-      const dueB = progress.fsrsByTask[b.taskId]?.due ?? '';
-      return dueA.localeCompare(dueB);
-    });
     const refresher = buildScenarioSprint(
-      sortedBySoonestDue,
+      pool,
       SCENARIOS.map((s) => s.id),
       5,
+      progress.attempts,
     );
     launchSession(refresher, 'daily', "Today's Practice");
   };
@@ -651,7 +1024,12 @@ export default function App() {
   };
 
   const handleStartScenarioSprint = (scenarioIds: ScenarioId[]) => {
-    const sprintQueue = buildScenarioSprint(ALL_QUESTIONS, scenarioIds, 15);
+    const sprintQueue = buildScenarioSprint(
+      pool,
+      scenarioIds,
+      15,
+      progress.attempts,
+    );
     launchSession(
       sprintQueue,
       'sprint',
@@ -659,30 +1037,34 @@ export default function App() {
     );
   };
 
-  const handleStartFullExamMock = () => {
-    const { queue } = buildMockExamQueue(ALL_QUESTIONS);
-    launchSession(queue, 'mock', UI_COPY.activities.fullExamMock.title);
+  const handlePracticeDomain = (domainId: DomainId) => {
+    const domainMeta = DOMAINS.find((d) => d.id === domainId);
+    const rankedAll = buildScenarioSprint(
+      pool,
+      SCENARIOS.map((s) => s.id),
+      pool.length,
+      progress.attempts,
+    );
+    const domainQueue = rankedAll
+      .filter((q) => q.domainId === domainId)
+      .slice(0, 10);
+    launchSession(
+      domainQueue,
+      'daily',
+      `Domain Practice · ${domainMeta?.shortTitle ?? domainId}`,
+    );
   };
 
   const handleDrillTrap = (trap: TrapCategory) => {
-    const matching = ALL_QUESTIONS.filter(
-      (q) =>
-        q.primaryTrap === trap ||
-        q.options.some((opt) => opt.trapIfWrong === trap),
-    );
-    const interleaved = buildScenarioSprint(
-      matching,
-      SCENARIOS.map((s) => s.id),
-      8,
-    );
+    const trapQueue = buildTrapDrill(pool, trap, 8, progress.attempts);
     launchSession(
-      interleaved,
-      'daily',
+      trapQueue,
+      'trap',
       `Mistake Pattern · ${TRAP_LABELS[trap].short}`,
     );
   };
 
-  // Storage mutation handlers (wrapped in try/catch for QuotaExceededError resilience)
+  // Storage mutation handlers
   const handleSaveAttempt = async (attempt: AttemptRecord) => {
     await saveAttempt(attempt);
     await refreshProgress();
@@ -740,6 +1122,7 @@ export default function App() {
       selectedBriefId: null,
       practiceSubView: tab === 'practice' ? 'menu' : practiceSubView,
       hasSession: false,
+      hasExam: false,
     });
     setSelectedBrief(null);
     setLearnScrollY(0);
@@ -769,6 +1152,7 @@ export default function App() {
       selectedBriefId: brief.id,
       todaySheet: 'none',
       hasSession: false,
+      hasExam: false,
     });
     setSelectedBrief(brief);
     setTodaySheet('none');
@@ -785,10 +1169,11 @@ export default function App() {
     const brief = getTaskBrief(taskId);
     if (!brief) return;
 
-    // If a QuestionSession is active, open Lesson as an OVERLAY without ending the session!
-    if (activeSession) {
+    // If a QuestionSession or ExamSession is active, open Lesson as an OVERLAY without ending it!
+    if (activeSession || activeExam) {
       pushNavHistory({
-        hasSession: true,
+        hasSession: Boolean(activeSession),
+        hasExam: Boolean(activeExam),
         overlayBriefId: brief.id,
       });
       setOverlayBrief(brief);
@@ -856,6 +1241,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
+  const handleExitExam = () => {
+    setOverlayBrief(null);
+    setActiveExam(null);
+    popOneHistoryIfPushed();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
   const handleHideStarter = () => {
     setStarterHidden(true);
     writeStarterHidden(true);
@@ -878,6 +1270,8 @@ export default function App() {
     () => new Set(progress.completedBriefIds),
     [progress.completedBriefIds],
   );
+
+  const canStartCheckpoint = SEALED_QUESTIONS.length > 0;
 
   return (
     <div className="min-h-dvh w-full overflow-x-clip bg-canvas text-foreground">
@@ -926,6 +1320,7 @@ export default function App() {
             onReset={() => {
               setOverlayBrief(null);
               setActiveSession(null);
+              setActiveExam(null);
               setSelectedBrief(null);
               setTodaySheet('none');
               setPracticeSubView('menu');
@@ -975,6 +1370,35 @@ export default function App() {
                   </button>
                 </div>
               </div>
+            ) : activeExam ? (
+              <>
+                <div hidden={Boolean(overlayBrief)}>
+                  <Suspense fallback={<LoadingStatus label="Preparing exam…" />}>
+                    <ExamSession
+                      key={activeExam.key}
+                      initialDraft={activeExam.initialDraft}
+                      initialFinalized={activeExam.initialFinalized}
+                      onSaveDraft={handleSaveExamDraft}
+                      onFinalize={handleFinalizeExam}
+                      onOpenTaskBrief={handleOpenTaskById}
+                      onExit={handleExitExam}
+                    />
+                  </Suspense>
+                </div>
+
+                {overlayBrief && (
+                  <Suspense fallback={<LoadingStatus label="Opening lesson…" />}>
+                    <TaskBriefSheet
+                      brief={overlayBrief}
+                      isCompleted={completedBriefSet.has(overlayBrief.id)}
+                      isOverlay
+                      backLabel="Back to exam review"
+                      onToggleCompleted={handleToggleBriefCompleted}
+                      onClose={handleCloseOverlayBrief}
+                    />
+                  </Suspense>
+                )}
+              </>
             ) : activeSession ? (
               <>
                 {/* Keep QuestionSession Mounted Under Lesson Overlay! */}
@@ -1025,10 +1449,14 @@ export default function App() {
                   <ProgressSheet
                     readiness={readiness}
                     completedBriefIds={progress.completedBriefIds}
-                    tasksWithQuestions={tasksWithQuestions}
+                    canStartCheckpoint={canStartCheckpoint}
+                    hasActiveDraft={Boolean(progress.examDraft)}
                     onClose={handleCloseTodaySheet}
                     onOpenDomainInLearn={handleOpenDomainInLearn}
+                    onPracticeDomain={handlePracticeDomain}
                     onStartScenarioDraw={handleStartScenarioSprint}
+                    onStartColdCheckpoint={handleStartColdCheckpoint}
+                    onOpenPracticeTab={() => handleSelectTab('practice')}
                   />
                 )}
 
@@ -1039,8 +1467,10 @@ export default function App() {
                     unseenCount={unseenCount}
                     tasksWithQuestions={tasksWithQuestions}
                     readiness={readiness}
+                    examDraft={progress.examDraft ?? null}
                     starterHidden={starterHidden}
                     swUpdateReady={swUpdateReady}
+                    onResumeExam={handleResumeExam}
                     onHideStarter={handleHideStarter}
                     onApplySwUpdate={handleApplySwUpdate}
                     onOpenGuide={() => handleOpenTodaySheet('guide')}
@@ -1094,6 +1524,7 @@ export default function App() {
                   <DriftTrapsView
                     subTab={reviewSubTab}
                     onSubTabChange={setReviewSubTab}
+                    practiceQuestions={pool}
                     missFingerprint={readiness.missFingerprint}
                     onOpenTaskId={handleOpenTaskById}
                     onDrillTrap={handleDrillTrap}
@@ -1104,14 +1535,22 @@ export default function App() {
                   <PracticeView
                     subView={practiceSubView}
                     onSubViewChange={handlePracticeSubViewChange}
+                    practiceQuestions={pool}
                     dueCount={dueCount}
                     unseenCount={unseenCount}
                     attempts={progress.attempts}
                     flaggedQuestionIds={progress.flaggedQuestionIds}
+                    examDraft={progress.examDraft ?? null}
+                    checkpointReleased={Boolean(progress.checkpointReleased)}
+                    checkpointSummary={readiness.checkpointSummary}
+                    canStartCheckpoint={canStartCheckpoint}
+                    onResumeExam={handleResumeExam}
+                    onDiscardExamDraft={handleDiscardExamDraft}
                     onStartSmartQueue={handleStartSmartQueue}
                     onLaunchFlipPair={handleLaunchFlipPair}
                     onStartScenarioSprint={handleStartScenarioSprint}
-                    onStartFullExamMock={handleStartFullExamMock}
+                    onStartExamSimulation={handleStartExamSimulation}
+                    onStartColdCheckpoint={handleStartColdCheckpoint}
                     onStartSavedReview={(questions) =>
                       launchSession(
                         questions,
@@ -1143,7 +1582,7 @@ export default function App() {
           </Suspense>
         )}
 
-        {isLoaded && !loadError && !activeSession && (
+        {isLoaded && !loadError && !activeSession && !activeExam && (
           <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
         )}
       </div>

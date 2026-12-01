@@ -6,11 +6,12 @@ A phone-first, offline-capable study guide and active-recall trainer for the **C
 
 ## What's Inside
 
-- **100% Official Blueprint Coverage:** All **30 task statements** and **240 / 240 §6 bullets** from Exam Guide v1.1, with deep-dive explanations, worked examples, and checklists.
-- **66 Scenario-Based Questions:** Covering all 30 tasks and all 6 canonical enterprise scenarios — including **12 Flip-the-Constraint pairs**, per-option rationales, and a timed mock simulator.
+- **100% Official Blueprint Coverage:** All **30 task statements** and **240 / 240 §6 bullets** from Exam Guide v1.1, with deep-dive explanations, worked examples, and always-visible decision checklists.
+- **150 Scenario-Based Questions (`120 Practice + 30 Sealed Cold Checkpoint`):** Balanced to exact `27/18/20/20/15%` domain weights (`40/27/30/30/23`) and `25/scenario`, including **12 Flip-the-Constraint pairs** and **24 code/config/trace artifact debugging questions**.
+- **Timed Exam Simulation & Cold Checkpoint:** True 4-of-6 **Exam Simulation (60 Q / 120 min)** with exact `16/11/12/12/9` domain quotas across 4 scenario blocks, wall-clock timer, persisted draft resume, and flag/review navigator — plus a one-time **30 Q / 60 min Cold Checkpoint** that stays sealed until submitted.
 - **6 Scenario Playbooks & 4 Laptop Labs:** End-to-end architecture blueprints plus hands-on terminal labs synced to your local progress.
-- **8 Drift Radar Cards:** Side-by-side alerts where **Exam Guide v1.1** differs from **live Claude Code / API behavior** (`Task` vs `Agent`, `allowed-tools`, `.claude/commands/`, forced `tool_choice` on Claude 5.x, `output_config.format`, MCP Tool Search, built-in `Grep`/`Glob`, `--bare`).
-- **Offline-First Static PWA:** Zero backend, zero login. Progress lives in IndexedDB with FSRS-5 spaced repetition, all-15 $\binom{6}{4}$ Worst-Draw readiness scoring, and 1-tap JSON backup/restore.
+- **8 Drift Radar Cards:** Side-by-side alerts where **Exam Guide v1.1** differs from **live Claude Code / API behavior** (`Task` vs `Agent`, `allowed-tools`, `.claude/commands/`, forced `tool_choice` on newer models, `output_config.format`, MCP Tool Search, built-in `Grep`/`Glob`, `--bare`).
+- **Offline-First Static PWA:** Zero backend, zero login. Progress lives in IndexedDB with FSRS-5 spaced repetition, honest `Ready (cold)` / `Ready (retained)` exam readiness, and 1-tap JSON backup/restore (v1 & v2).
 
 ## Exam Snapshot (`CCAR-F` v1.1)
 
@@ -47,10 +48,10 @@ Complete per-domain URL registry (all links live-verified `HTTP 200`): [`docs/SO
 
 This guide was researched, built, and verified across multiple model families using disjoint ownership and independent blind review — no model graded its own work:
 
-- **Research & Architecture:** An 11-model blind research panel (Claude, OpenAI, Gemini, and local Ollama models) converged on the offline PWA, Flip-the-Constraint pedagogy, and Worst-Draw readiness engine.
-- **Content & Coverage Audit:** `claude-opus-5-5` audited all 240 official v1.1 bullets and authored Domains 1–2 + 3 playbooks; `claude-sonnet-5-5` authored Domains 3–5, 3 playbooks, 8 Drift cards, and 4 laptop labs.
-- **Engine, Storage & Mobile UX:** `gpt-6.2-sol` built the FSRS-5/readiness engine, IndexedDB persistence, native dialogs, Vitest suite, and automated content/UI QA gates; `gemini-4-carbon` built the calm mobile-first Tailwind v4 UI; `gemini-4-neon` orchestrated specs and integration.
-- **Independent Verification:** `gpt-6.2-astra` achieved **66 / 66 (100%) blind agreement** on key-stripped, anonymized question decks; `claude-fable-5-2` verified the live built app in headless Chrome across 24 screen states (**0 `axe-core` WCAG violations**, **0 `impeccable` anti-patterns**).
+- **Research & Architecture:** An 11-model blind research panel (Claude, OpenAI, Gemini, and local Ollama models) followed by a 3-model v2 architecture review (`gpt-6.2-sol`, `claude-opus-5-5`, `claude-fable-5-2`) locked the offline PWA, 120+30 matrix, and honest readiness engine.
+- **Content & Coverage Audit:** `claude-opus-5-5` audited all 240 official v1.1 bullets and authored Domains 1–2; `claude-sonnet-5-5` authored Domains 3–5, 8 Drift cards, and 4 laptop labs; `claude-fable-5-2` authored the isolated 30-item Cold Checkpoint.
+- **Engine, Storage & Mobile UX:** `gpt-6.2-sol` built the FSRS-5/readiness engine, exact 15-draw simulation builder, atomic IndexedDB storage, 40 Vitest tests, and automated content/UI QA gates; `gemini-4-carbon` built `ExamSession.tsx` and the calm mobile-first Tailwind v4 UI; `gemini-4-neon` orchestrated specs and integration.
+- **Independent Verification:** `gpt-6.2-astra` achieved **150 / 150 (100%) cumulative blind agreement** on key-stripped, shuffled decks; `gpt-6.2-sol` ran options-only and artifact-removed cue probes; `claude-fable-5-2` verified the live built app in headless Chrome across **82 mobile screen states** (`390×844` & `320×568`, **0 `axe-core` WCAG violations**, **0 console errors**).
 
 Full chronicle: [`docs/BUILD_STORY.md`](docs/BUILD_STORY.md) · Coverage audit: [`docs/COVERAGE_AUDIT_V1_1.md`](docs/COVERAGE_AUDIT_V1_1.md)
 
@@ -59,7 +60,7 @@ Full chronicle: [`docs/BUILD_STORY.md`](docs/BUILD_STORY.md) · Coverage audit: 
 ```bash
 npm install
 npm run dev -- --host   # local LAN preview (HTTP: no offline SW cache)
-npm run check           # typecheck + 19 Vitest tests + content/copy/UI gates
+npm run check           # typecheck + 40 Vitest tests + content/copy/UI gates
 npm run build           # production static PWA in dist/
 ```
 

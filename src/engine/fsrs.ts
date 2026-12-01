@@ -42,7 +42,12 @@ export function scheduleTaskReview(
   now = new Date(),
 ): TaskFsrsState {
   const card = current ? toCard(current) : createEmptyCard(now);
-  const { card: next } = scheduler.next(card, now, RATINGS[rating]);
+  // Clamp against backwards device clocks or future-dated imported backups so ts-fsrs never throws Invalid delta_t.
+  const effectiveNow =
+    card.last_review && now.getTime() < card.last_review.getTime()
+      ? card.last_review
+      : now;
+  const { card: next } = scheduler.next(card, effectiveNow, RATINGS[rating]);
   return {
     taskId,
     due: next.due.toISOString(),

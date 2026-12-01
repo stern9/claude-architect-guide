@@ -6,7 +6,7 @@ import { z } from 'zod';
  * and exam item validates against this schema.
  */
 
-export const CONTENT_PACK_VERSION = '2026.11.30-v1.1-full';
+export const CONTENT_PACK_VERSION = '2026.12.01-v2.0-exam-readiness';
 export const EXAM_GUIDE_VERSION = '1.1 (November 2026)';
 
 export const DomainIdSchema = z.enum([
@@ -109,7 +109,7 @@ export const TaskBriefSchema = z.object({
   title: z.string().min(6),
   oneLineRule: z.string().min(12),
   mentalModel: z.string().min(40),
-  keyMechanics: z.array(z.string().min(8)).min(2).max(6),
+  keyMechanics: z.array(z.string().min(8)).min(2).max(8),
   antiPatterns: z.array(AntiPatternRowSchema).min(2).max(3),
   codeSnippet: z
     .object({
@@ -135,8 +135,15 @@ export const ScenarioPlaybookSchema = z.object({
 });
 export type ScenarioPlaybook = z.infer<typeof ScenarioPlaybookSchema>;
 
+export const OptionIdSchema = z.enum(['A', 'B', 'C', 'D', 'E']);
+export const QuestionPoolSchema = z.enum(['practice', 'sealed']);
+export const QuestionArtifactSchema = z.object({
+  label: z.string().min(3),
+  code: z.string().min(10),
+});
+
 export const QuestionOptionSchema = z.object({
-  id: z.enum(['A', 'B', 'C', 'D', 'E']),
+  id: OptionIdSchema,
   text: z.string().min(10),
   isCorrect: z.boolean(),
   rationale: z.string().min(15),
@@ -147,6 +154,8 @@ export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
 export const QuestionItemSchema = z.object({
   id: z.string().min(4),
   pairId: z.string().optional(),
+  pool: QuestionPoolSchema.optional(),
+  artifact: QuestionArtifactSchema.optional(),
   variant: z.enum(['base', 'flipped', 'standalone']).default('standalone'),
   flippedFactSummary: z.string().optional(),
   taskId: z.string().regex(/^[1-5]\.[1-7]$/),
@@ -163,6 +172,10 @@ export const QuestionItemSchema = z.object({
   citations: z.array(CitationSchema).min(1),
 });
 export type QuestionItem = z.infer<typeof QuestionItemSchema>;
+
+export function getQuestionFamilyId(question: Pick<QuestionItem, 'id' | 'pairId'>): string {
+  return question.pairId ?? question.id;
+}
 
 export const FlipPairSchema = z.object({
   pairId: z.string().min(3),
@@ -329,43 +342,110 @@ export const SCENARIOS: readonly ScenarioMeta[] = [
 /** Persisted user progress types (stored in IndexedDB & portable JSON export) */
 export type FsrsRating = 'again' | 'hard' | 'good' | 'easy';
 
-export interface AttemptRecord {
-  id: string;
-  questionId: string;
-  taskId: string;
-  domainId: DomainId;
-  scenarioId: ScenarioId;
-  selectedOptionIds: string[];
-  correctOptionIds: string[];
-  isCorrect: boolean;
-  missedTraps: TrapCategory[];
-  elapsedMs: number;
-  mode: 'daily' | 'flip' | 'sprint' | 'mock';
-  contentVersion: string;
-  timestamp: string;
-}
+const idSchema = z.string().min(1);
+const taskIdSchema = z.string().regex(/^[1-5]\.[1-7]$/);
+const timestampSchema = z.string().datetime({ offset: true }).refine(
+  (value) => Number.isFinite(Date.parse(value)),
+  'Expected a valid timestamp',
+);
+const nonnegativeNumber = z.number().finite().nonnegative();
 
-export interface TaskFsrsState {
-  taskId: string;
-  due: string;
-  stability: number;
-  difficulty: number;
-  elapsedDays: number;
-  scheduledDays: number;
-  reps: number;
-  lapses: number;
-  state: number;
-  lastReview?: string;
-}
+export const AttemptRecordSchema = z.object({
+  id: idSchema,
+  questionId: idSchema,
+  taskId: taskIdSchema,
+  domainId: DomainIdSchema,
+  scenarioId: ScenarioIdSchema,
+  selectedOptionIds: z.array(idSchema),
+  correctOptionIds: z.array(idSchema),
+  isCorrect: z.boolean(),
+  missedTraps: z.array(TrapCategorySchema),
+  elapsedMs: nonnegativeNumber,
+  mode: z.enum(['daily', 'scenario', 'flip', 'trap', 'mock', 'checkpoint']),
+  guessed: z.boolean().optional(),
+  contentVersion: idSchema,
+  timestamp: timestampSchema,
+});
 
-export interface ProgressBackupV1 {
-  schemaVersion: 1;
-  exportedAt: string;
-  contentVersion: string;
-  attempts: AttemptRecord[];
-  fsrsByTask: Record<string, TaskFsrsState>;
-  completedBriefIds: string[];
-  completedLabIds: string[];
-  flaggedQuestionIds: string[];
-  completedLabSteps?: Record<string, number[]>;
-}
+// Existing backups and the current Sprint UI still use this mode.
+const legacySprintAttemptSchema = AttemptRecordSchema.extend({ mode: z.literal('sprint') });
+const storedAttemptSchema = z.union([AttemptRecordSchema, legacySprintAttemptSchema]);
+export type AttemptRecord = z.infer<typeof storedAttemptSchema>;
+
+const taskFsrsSchema = z.object({
+  taskId: taskIdSchema,
+  due: timestampSchema,
+  stability: nonnegativeNumber,
+  difficulty: nonnegativeNumber,
+  elapsedDays: nonnegativeNumber,
+  scheduledDays: nonnegativeNumber,
+  reps: nonnegativeNumber.int(),
+  lapses: nonnegativeNumber.int(),
+  state: z.number().int().min(0).max(3),
+  lastReview: timestampSchema.optional(),
+});
+export type TaskFsrsState = z.infer<typeof taskFsrsSchema>;
+
+export const ExamModeSchema = z.enum(['mock', 'checkpoint']);
+export type ExamMode = z.infer<typeof ExamModeSchema>;
+
+const examSessionFields = {
+  mode: ExamModeSchema,
+  startedAt: timestampSchema,
+  questionIds: z.array(idSchema),
+  drawnScenarios: z.array(ScenarioIdSchema),
+  contentVersion: z.string(),
+};
+
+export const ExamDraftSchema = z.object({
+  ...examSessionFields,
+  deadlineAt: timestampSchema,
+  answers: z.record(z.string(), z.array(OptionIdSchema)),
+  flags: z.array(z.string()),
+  position: z.number().int().min(0),
+  attemptIds: z.record(z.string(), z.string()),
+});
+export type ExamDraft = z.infer<typeof ExamDraftSchema>;
+
+export const ExamResultSchema = z.object({
+  ...examSessionFields,
+  id: idSchema,
+  completedAt: timestampSchema,
+  durationMs: nonnegativeNumber,
+  totalQuestions: nonnegativeNumber.int(),
+  correctCount: nonnegativeNumber.int(),
+  answeredCount: nonnegativeNumber.int(),
+  blankCount: nonnegativeNumber.int(),
+  domainBreakdown: z.record(DomainIdSchema, z.object({
+    correct: nonnegativeNumber.int(),
+    total: nonnegativeNumber.int(),
+  })),
+});
+export type ExamResult = z.infer<typeof ExamResultSchema>;
+
+export const ProgressBackupSchema = z.object({
+  schemaVersion: z.union([z.literal(1), z.literal(2)]),
+  exportedAt: timestampSchema,
+  contentVersion: idSchema,
+  attempts: z.array(storedAttemptSchema),
+  fsrsByTask: z.record(taskIdSchema, taskFsrsSchema),
+  completedBriefIds: z.array(idSchema),
+  completedLabIds: z.array(idSchema),
+  flaggedQuestionIds: z.array(idSchema),
+  completedLabSteps: z.record(idSchema, z.array(nonnegativeNumber.int())).optional(),
+  examResults: z.array(ExamResultSchema).optional(),
+  checkpointReleased: z.boolean().optional(),
+}).superRefine(({ fsrsByTask }, context) => {
+  for (const [key, state] of Object.entries(fsrsByTask)) {
+    if (key !== state.taskId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fsrsByTask', key, 'taskId'],
+        message: 'Task ID must match the FSRS record key',
+      });
+    }
+  }
+});
+export type ProgressBackup = z.infer<typeof ProgressBackupSchema>;
+export type ProgressBackupV1 = ProgressBackup & { schemaVersion: 1 };
+export type ProgressBackupV2 = ProgressBackup & { schemaVersion: 2 };

@@ -114,4 +114,24 @@ With the full **66-question, 30-deep-dive, 6-playbook, 8-drift-card, 4-lab** bui
      3. Leave-practice `<dialog>` using `<h3>`, duplicating `"Leave practice?"`, and reassuring `"Progress is saved"` even when a save failed → promoted to `<h2>`, added `closedby="any"`, removed duplicate copy, and surfaced a dynamic unsaved-answer warning when `saveError` is active.
    - Also applied P1 polish: 44px touch targets on `All` and `Undo`, readable red styling on `"Delete progress"`, `"All 30 topics covered"` copy, clean citation excerpt rendering, and honest 66-question mock guidance.
 
+---
+
+## Chapter 8: v2 Exam Readiness Expansion — 150 Questions, Sealed Cold Checkpoint & 82-State Mobile Audit
+
+Before declaring the app ready for sole-resource exam prep, we ran a brutal **3-agent content & pass-readiness stress test** plus a **3-model architecture review panel** (`gpt-6.2-sol`, `claude-opus-5-5`, and `claude-fable-5-2` as cross-validator). Together they caught structural issues before a line of v2 code was written:
+- Fixed the 60-Q mock draw math with an exact **120-practice + 30-sealed Cold Checkpoint** matrix (`40 / 27 / 30 / 30 / 23` domains, `25/scenario`), proving **15/15 4-of-6 draws** hit exact `16/11/12/12/9` across 4 contiguous scenario blocks with zero Twist repeats.
+- Designed a dedicated `ExamSession.tsx` with wall-clock timers, persisted drafts (`examDraft`), atomic single-transaction finalization (`examResults`), Pearson VUE-style flag/review `<dialog>`, and blanks/partial multi-selects scored wrong.
+- Rebuilt Readiness around two honest paths — **`Ready (cold)`** (30 tasks + `≥51/60` timed simulation + `≥40/50` recent first exposures with `"I guessed"` counted as a miss) and **`Ready (retained)`** (two `≥51/60` simulations `≥3` days apart) — passing 92% of 90%-ability learners and <0.2% of 72% learners while eliminating Day-1 pre-test lockout.
+
+### Disjoint v2 Multi-Model Execution
+| Track | Owner Model | Concrete Output |
+|---|---|---|
+| **Track 0 — Contract, 84-Slot Manifest & Atomic Storage** | `gpt-6.2-sol` | Frozen 84-slot `slot-manifest.ts`, `ExamDraft`/`ExamResult`/v2 backup schemas, atomic `finalizeExamSession`, 15-draw build-time quota solver & artifact-dimension lints |
+| **Track 1 — Audited Lesson, Drift & Twist Fixes** | `claude-sonnet-5-5` | Fixed MCP `CallToolResult` `content[]`, aligned `DRIFT-04` across all files, added `argument-hint` live drift caveat, retagged `q-4-5-batch-flipped`, rewrote 6 leaking Twists, promoted critical bullets to visible `keyMechanics`, refreshed `COVERAGE_AUDIT_V1_1.md` to `240/240` |
+| **Track 2A — Engine & Honest Readiness** | `gpt-6.2-sol` | Unseen-first selectors across sprints/traps/smart queue, exact 15-draw `buildExamSimulation`, `buildColdCheckpoint`, `scoreExamDraft`, `Ready (cold)`/`Ready (retained)` engine, **40 Vitest tests** |
+| **Track 2B — `ExamSession.tsx` & Mobile UI** | `gemini-4-carbon` | Dedicated `ExamSession.tsx`, 44px bottom bar + `<dialog>` Review navigator, horizontally scrollable code artifacts, Deep Dives open in Learn / collapsed in overlay, leak-free `practicePool(progress)` |
+| **Track 3A/3B/3C — 84 New Exam-Grade Items** | `claude-opus-5-5` (25 D1–D2), `claude-sonnet-5-5` (29 D3–D5), `claude-fable-5-2` (30 isolated sealed) | Authored to the psychometric spec extracted from Anthropic's 12 official samples: 24 code/config/trace artifacts (`≤42` cols × `≤14` lines), balanced keys (`A:31 B:30 C:29 D:32`), `12.7%` longest-option cue |
+| **Track 4 — Cross-Provider Blind Audit, Cue Probes, Isomorph Check & 82-State Live Audit** | `gpt-6.2-astra`, `gpt-6.2-sol`, `gemini-4-neon`, `claude-fable-5-2` | **`150 / 150 (100%)` cumulative blind agreement** (including `11/11` re-verify after de-isomorphing 11 sealed items), **0 `axe-core` WCAG violations across 82 live mobile scans** (`390×844` & `320×568`), **0 console errors**, plus final fixes for reload-timeout results display and backwards-clock FSRS clamping |
+
+
 
