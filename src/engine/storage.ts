@@ -1,0 +1,348 @@
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from 'idb';
+import { z } from 'zod';
+import {
+  CONTENT_PACK_VERSION,
+  DomainIdSchema,
+  ScenarioIdSchema,
+  TrapCategorySchema,
+  type AttemptRecord,
+  type ProgressBackupV1,
+  type TaskFsrsState,
+} from '../types/content';
+
+type ToggleIdKey = 'completedBriefIds' | 'completedLabIds' | 'flaggedQuestionIds';
+type LabSteps = NonNullable<ProgressBackupV1['completedLabSteps']>;
+type ProgressMeta = Pick<ProgressBackupV1, ToggleIdKey> & { completedLabSteps: LabSteps };
+export type Progress = Pick<ProgressBackupV1, 'attempts' | 'fsrsByTask'> & ProgressMeta;
+
+interface ProgressDb extends DBSchema {
+  attempts: { key: string; value: AttemptRecord };
+  fsrs: { key: string; value: TaskFsrsState };
+  meta: { key: keyof ProgressMeta; value: string[] | LabSteps };
+}
+
+const databaseName = 'ccarf-guide-v1';
+const stores = ['attempts', 'fsrs', 'meta'] as const;
+
+function emptyProgress(): Progress {
+  return {
+    attempts: [],
+    fsrsByTask: {},
+    completedBriefIds: [],
+    completedLabIds: [],
+    flaggedQuestionIds: [],
+    completedLabSteps: {},
+  };
+}
+
+let memory = emptyProgress();
+let database: Promise<IDBPDatabase<ProgressDb> | null> | undefined;
+let usingMemory = false;
+
+export function isStorageVolatile(): boolean {
+  try {
+    return usingMemory || typeof globalThis.indexedDB === 'undefined';
+  } catch {
+    return true;
+  }
+}
+
+async function getDatabase(): Promise<IDBPDatabase<ProgressDb> | null> {
+  try {
+    if (typeof indexedDB === 'undefined') {
+      usingMemory = true;
+      return null;
+    }
+
+    database ??= openDB<ProgressDb>(databaseName, 1, {
+      upgrade(db) {
+        db.createObjectStore('attempts', { keyPath: 'id' });
+        db.createObjectStore('fsrs', { keyPath: 'taskId' });
+        db.createObjectStore('meta');
+      },
+      blocking(_, __, event) {
+        (event.target as IDBDatabase).close();
+        database = undefined;
+      },
+      terminated() {
+        database = undefined;
+      },
+    }).catch(() => null);
+    const db = await database;
+    usingMemory = db === null;
+    return db;
+  } catch {
+    usingMemory = true;
+    return null;
+  }
+}
+
+async function readProgress(
+  transaction: IDBPTransaction<ProgressDb, typeof stores, 'readonly' | 'readwrite'>,
+): Promise<Progress> {
+  const meta = transaction.objectStore('meta');
+  const [attempts, states, briefs, labs, flags, steps] = await Promise.all([
+    transaction.objectStore('attempts').getAll(),
+    transaction.objectStore('fsrs').getAll(),
+    meta.get('completedBriefIds'),
+    meta.get('completedLabIds'),
+    meta.get('flaggedQuestionIds'),
+    meta.get('completedLabSteps'),
+  ]);
+  return {
+    attempts,
+    fsrsByTask: Object.fromEntries(states.map((state) => [state.taskId, state])),
+    completedBriefIds: Array.isArray(briefs) ? briefs : [],
+    completedLabIds: Array.isArray(labs) ? labs : [],
+    flaggedQuestionIds: Array.isArray(flags) ? flags : [],
+    completedLabSteps: steps && !Array.isArray(steps) ? steps : {},
+  };
+}
+
+export async function loadAllProgress(): Promise<Progress> {
+  const db = await getDatabase();
+  if (!db) return structuredClone(memory);
+
+  const transaction = db.transaction(stores, 'readonly');
+  const [progress] = await Promise.all([readProgress(transaction), transaction.done]);
+  return progress;
+}
+
+export async function saveAttempt(attempt: AttemptRecord): Promise<void> {
+  const db = await getDatabase();
+  if (db) {
+    await db.put('attempts', attempt);
+    return;
+  }
+
+  const index = memory.attempts.findIndex(({ id }) => id === attempt.id);
+  if (index === -1) memory.attempts.push(structuredClone(attempt));
+  else memory.attempts[index] = structuredClone(attempt);
+}
+
+export async function saveTaskFsrs(state: TaskFsrsState): Promise<void> {
+  const db = await getDatabase();
+  if (db) await db.put('fsrs', state);
+  else memory.fsrsByTask = { ...memory.fsrsByTask, [state.taskId]: structuredClone(state) };
+}
+
+function toggleId(ids: string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+}
+
+async function toggleMeta(key: ToggleIdKey, id: string): Promise<boolean> {
+  const db = await getDatabase();
+  if (!db) {
+    memory[key] = toggleId(memory[key], id);
+    return memory[key].includes(id);
+  }
+
+  const transaction = db.transaction('meta', 'readwrite');
+  const update = async () => {
+    const current = await transaction.store.get(key);
+    const ids = toggleId(Array.isArray(current) ? current : [], id);
+    await transaction.store.put(ids, key);
+    return ids.includes(id);
+  };
+  const [isSet] = await Promise.all([update(), transaction.done]);
+  return isSet;
+}
+
+export function toggleBriefCompleted(id: string): Promise<boolean> {
+  return toggleMeta('completedBriefIds', id);
+}
+
+export function toggleLabCompleted(id: string): Promise<boolean> {
+  return toggleMeta('completedLabIds', id);
+}
+
+export async function toggleLabStep(labId: string, stepIndex: number): Promise<LabSteps> {
+  if (!labId || !Number.isInteger(stepIndex) || stepIndex < 0) {
+    throw new RangeError('A lab ID and a nonnegative integer step index are required.');
+  }
+
+  const toggle = (current: LabSteps): LabSteps => {
+    const steps = Object.hasOwn(current, labId) ? current[labId] : [];
+    const updated = steps.includes(stepIndex)
+      ? steps.filter((step) => step !== stepIndex)
+      : [...steps, stepIndex];
+    const next = { ...current, [labId]: updated };
+    if (updated.length === 0) delete next[labId];
+    return next;
+  };
+
+  const db = await getDatabase();
+  if (!db) {
+    memory.completedLabSteps = toggle(memory.completedLabSteps);
+    return structuredClone(memory.completedLabSteps);
+  }
+
+  const transaction = db.transaction('meta', 'readwrite');
+  const update = async () => {
+    const current = await transaction.store.get('completedLabSteps');
+    const next = toggle(current && !Array.isArray(current) ? current : {});
+    await transaction.store.put(next, 'completedLabSteps');
+    return next;
+  };
+  const [steps] = await Promise.all([update(), transaction.done]);
+  return steps;
+}
+
+export function toggleQuestionFlagged(id: string): Promise<boolean> {
+  return toggleMeta('flaggedQuestionIds', id);
+}
+
+export async function clearAllProgress(): Promise<void> {
+  const db = await getDatabase();
+  if (db) {
+    const transaction = db.transaction(stores, 'readwrite');
+    await Promise.all([
+      ...stores.map((name) => transaction.objectStore(name).clear()),
+      transaction.done,
+    ]);
+  }
+  memory = emptyProgress();
+}
+
+const idSchema = z.string().min(1);
+const taskIdSchema = z.string().regex(/^[1-5]\.[1-7]$/);
+const timestampSchema = z.string().datetime({ offset: true }).refine(
+  (value) => Number.isFinite(Date.parse(value)),
+  'Expected a valid timestamp',
+);
+const nonnegativeNumber = z.number().finite().nonnegative();
+const attemptSchema = z.object({
+  id: idSchema,
+  questionId: idSchema,
+  taskId: taskIdSchema,
+  domainId: DomainIdSchema,
+  scenarioId: ScenarioIdSchema,
+  selectedOptionIds: z.array(idSchema),
+  correctOptionIds: z.array(idSchema),
+  isCorrect: z.boolean(),
+  missedTraps: z.array(TrapCategorySchema),
+  elapsedMs: nonnegativeNumber,
+  mode: z.enum(['daily', 'flip', 'sprint', 'mock']),
+  contentVersion: idSchema,
+  timestamp: timestampSchema,
+});
+const taskFsrsSchema = z.object({
+  taskId: taskIdSchema,
+  due: timestampSchema,
+  stability: nonnegativeNumber,
+  difficulty: nonnegativeNumber,
+  elapsedDays: nonnegativeNumber,
+  scheduledDays: nonnegativeNumber,
+  reps: nonnegativeNumber.int(),
+  lapses: nonnegativeNumber.int(),
+  state: z.number().int().min(0).max(3),
+  lastReview: timestampSchema.optional(),
+});
+const backupSchema = z.object({
+  schemaVersion: z.literal(1),
+  exportedAt: timestampSchema,
+  contentVersion: idSchema,
+  attempts: z.array(attemptSchema),
+  fsrsByTask: z.record(taskIdSchema, taskFsrsSchema),
+  completedBriefIds: z.array(idSchema),
+  completedLabIds: z.array(idSchema),
+  flaggedQuestionIds: z.array(idSchema),
+  completedLabSteps: z.record(idSchema, z.array(nonnegativeNumber.int())).optional(),
+}).superRefine(({ fsrsByTask }, context) => {
+  for (const [key, state] of Object.entries(fsrsByTask)) {
+    if (key !== state.taskId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fsrsByTask', key, 'taskId'],
+        message: 'Task ID must match the FSRS record key',
+      });
+    }
+  }
+});
+
+export function exportProgressBackup(progress: Progress): ProgressBackupV1 {
+  return {
+    ...structuredClone(progress),
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    contentVersion: CONTENT_PACK_VERSION,
+  };
+}
+
+export function formatBackupImportError(err: unknown): string {
+  if (err instanceof z.ZodError || err instanceof SyntaxError) {
+    return 'Choose a valid CCAR-F backup file saved from this app.';
+  }
+  return 'The backup could not be restored. Try choosing the file again.';
+}
+
+function lastReviewTime(state: TaskFsrsState): number {
+  return state.lastReview ? Date.parse(state.lastReview) : -Infinity;
+}
+
+function planMerge(existing: Progress, backup: ProgressBackupV1) {
+  const ids = new Set(existing.attempts.map(({ id }) => id));
+  const attempts = backup.attempts.filter(({ id }) => {
+    if (ids.has(id)) return false;
+    ids.add(id);
+    return true;
+  });
+  const states = Object.values(backup.fsrsByTask).filter((incoming) => {
+    const current = existing.fsrsByTask[incoming.taskId];
+    return !current || lastReviewTime(incoming) > lastReviewTime(current);
+  });
+  const completedLabSteps = new Map(Object.entries(existing.completedLabSteps));
+  for (const [labId, steps] of Object.entries(backup.completedLabSteps ?? {})) {
+    completedLabSteps.set(labId, [...new Set([...(completedLabSteps.get(labId) ?? []), ...steps])]);
+  }
+  const meta: ProgressMeta = {
+    completedBriefIds: [...new Set([...existing.completedBriefIds, ...backup.completedBriefIds])],
+    completedLabIds: [...new Set([...existing.completedLabIds, ...backup.completedLabIds])],
+    flaggedQuestionIds: [...new Set([...existing.flaggedQuestionIds, ...backup.flaggedQuestionIds])],
+    completedLabSteps: Object.fromEntries(completedLabSteps),
+  };
+
+  return { attempts, states, meta, importedAttempts: attempts.length, mergedTasks: states.length };
+}
+
+export async function importProgressBackup(
+  backupJson: string,
+): Promise<{ importedAttempts: number; mergedTasks: number }> {
+  const backup = backupSchema.parse(JSON.parse(backupJson));
+  const db = await getDatabase();
+  if (!db) {
+    const { attempts, states, meta, importedAttempts, mergedTasks } = planMerge(memory, backup);
+    memory = {
+      attempts: [...memory.attempts, ...attempts],
+      fsrsByTask: { ...memory.fsrsByTask, ...Object.fromEntries(states.map((state) => [state.taskId, state])) },
+      ...meta,
+    };
+    return { importedAttempts, mergedTasks };
+  }
+
+  const transaction = db.transaction(stores, 'readwrite');
+  const write = async () => {
+    const existing = await readProgress(transaction);
+    const { attempts, states, meta, importedAttempts, mergedTasks } = planMerge(existing, backup);
+    await Promise.all([
+      ...attempts.map((attempt) => transaction.objectStore('attempts').add(attempt)),
+      ...states.map((state) => transaction.objectStore('fsrs').put(state)),
+      transaction.objectStore('meta').put(meta.completedBriefIds, 'completedBriefIds'),
+      transaction.objectStore('meta').put(meta.completedLabIds, 'completedLabIds'),
+      transaction.objectStore('meta').put(meta.flaggedQuestionIds, 'flaggedQuestionIds'),
+      transaction.objectStore('meta').put(meta.completedLabSteps, 'completedLabSteps'),
+    ]);
+    return { importedAttempts, mergedTasks };
+  };
+
+  const [result] = await Promise.all([write(), transaction.done]);
+  return result;
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    return (await globalThis.navigator?.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
+  }
+}

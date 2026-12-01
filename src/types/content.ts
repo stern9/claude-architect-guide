@@ -1,0 +1,371 @@
+import { z } from 'zod';
+
+/**
+ * Authoritative content & progress contract for Claude Architect Guide (CCAR-F v1.1).
+ * Every domain brief, deep-dive lesson, Scenario Playbook, Flip pair, Drift card,
+ * and exam item validates against this schema.
+ */
+
+export const CONTENT_PACK_VERSION = '2026.11.30-v1.1-full';
+export const EXAM_GUIDE_VERSION = '1.1 (November 2026)';
+
+export const DomainIdSchema = z.enum([
+  'agentic-architecture',
+  'tool-design-mcp',
+  'claude-code-config',
+  'prompt-engineering-structured-output',
+  'context-management-reliability',
+]);
+export type DomainId = z.infer<typeof DomainIdSchema>;
+
+export const ScenarioIdSchema = z.enum([
+  'customer-support-agent',
+  'code-generation-claude-code',
+  'multi-agent-research',
+  'developer-productivity-tooling',
+  'claude-code-ci-cd',
+  'structured-data-extraction',
+]);
+export type ScenarioId = z.infer<typeof ScenarioIdSchema>;
+
+export const DriftStatusSchema = z.enum(['aligned', 'guide-only', 'drift']);
+export type DriftStatus = z.infer<typeof DriftStatusSchema>;
+
+export const TrapCategorySchema = z.enum([
+  'prompt-as-guarantee',
+  'over-engineering-hook-overkill',
+  'wrong-layer-or-scope',
+  'silent-suppression-context-loss',
+  'convention-or-drift-confusion',
+  'uncalibrated-proxy-or-metric',
+]);
+export type TrapCategory = z.infer<typeof TrapCategorySchema>;
+
+export const TRAP_LABELS: Record<TrapCategory, { label: string; short: string; tip: string }> = {
+  'prompt-as-guarantee': {
+    label: 'Relies on a prompt to enforce a rule',
+    short: 'Relies on a prompt',
+    tip: 'Prompts have a non-zero failure rate. Enforce mandatory financial, security, or ordering rules in code.',
+  },
+  'over-engineering-hook-overkill': {
+    label: 'More machinery than needed',
+    short: 'More machinery than needed',
+    tip: 'Match the fix to the failure cost. Clarify tool descriptions or prompt criteria before adding hooks or extra agents.',
+  },
+  'wrong-layer-or-scope': {
+    label: 'Fixes the symptom, not the source',
+    short: 'Fixes symptom, not source',
+    tip: 'Fix problems at the source (narrow the tool, scope .claude/rules/, use Explore/Plan mode) instead of patching symptoms downstream.',
+  },
+  'silent-suppression-context-loss': {
+    label: 'Hides an error or loses context',
+    short: 'Hides error or context',
+    tip: 'Propagate structured errors and preserve facts and provenance; never swallow failures as empty results or let context rot.',
+  },
+  'convention-or-drift-confusion': {
+    label: 'Uses the wrong Claude setting',
+    short: 'Wrong Claude setting',
+    tip: 'Watch exact Claude-native paths, flags, and Exam Guide v1.1 vs. current-doc differences.',
+  },
+  'uncalibrated-proxy-or-metric': {
+    label: 'Trusts an unreliable signal',
+    short: 'Unreliable signal',
+    tip: 'Avoid sentiment scores, raw self-reported confidence for escalation, or hallucinated defaults; use explicit triggers or labeled calibration.',
+  },
+};
+
+export const CitationSchema = z.object({
+  title: z.string().min(3),
+  url: z.string().url(),
+  anchor: z.string().min(1),
+  excerpt: z.string().min(12),
+  authority: z.enum(['exam-guide-v1.1', 'live-docs', 'anthropic-research']),
+  verifiedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+export type Citation = z.infer<typeof CitationSchema>;
+
+export const AntiPatternRowSchema = z.object({
+  temptingChoice: z.string().min(8),
+  whyItFails: z.string().min(12),
+  trap: TrapCategorySchema,
+});
+export type AntiPatternRow = z.infer<typeof AntiPatternRowSchema>;
+
+export const TaskDeepDiveSchema = z.object({
+  explanation: z.string().min(80),
+  workedExample: z.object({
+    title: z.string().min(6),
+    scenario: z.string().min(30),
+    decision: z.string().min(20),
+    why: z.string().min(30),
+  }),
+  decisionChecklist: z.array(z.string().min(10)).min(3).max(6),
+});
+export type TaskDeepDive = z.infer<typeof TaskDeepDiveSchema>;
+
+export const TaskBriefSchema = z.object({
+  id: z.string().regex(/^[1-5]\.[1-7]$/),
+  domainId: DomainIdSchema,
+  title: z.string().min(6),
+  oneLineRule: z.string().min(12),
+  mentalModel: z.string().min(40),
+  keyMechanics: z.array(z.string().min(8)).min(2).max(6),
+  antiPatterns: z.array(AntiPatternRowSchema).min(2).max(3),
+  codeSnippet: z
+    .object({
+      label: z.string().min(2),
+      code: z.string().min(8),
+    })
+    .optional(),
+  deepDive: TaskDeepDiveSchema.optional(),
+  driftStatus: DriftStatusSchema,
+  driftNote: z.string().optional(),
+  citations: z.array(CitationSchema).min(1),
+});
+export type TaskBrief = z.infer<typeof TaskBriefSchema>;
+
+export const ScenarioPlaybookSchema = z.object({
+  scenarioId: ScenarioIdSchema,
+  overview: z.string().min(60),
+  architecturePattern: z.string().min(40),
+  keyToolsAndFiles: z.array(z.string().min(4)).min(3).max(7),
+  typicalFailureModes: z.array(z.string().min(15)).min(3).max(5),
+  primaryTaskIds: z.array(z.string().regex(/^[1-5]\.[1-7]$/)).min(3).max(8),
+  examLens: z.string().min(30),
+});
+export type ScenarioPlaybook = z.infer<typeof ScenarioPlaybookSchema>;
+
+export const QuestionOptionSchema = z.object({
+  id: z.enum(['A', 'B', 'C', 'D', 'E']),
+  text: z.string().min(10),
+  isCorrect: z.boolean(),
+  rationale: z.string().min(15),
+  trapIfWrong: TrapCategorySchema.optional(),
+});
+export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
+
+export const QuestionItemSchema = z.object({
+  id: z.string().min(4),
+  pairId: z.string().optional(),
+  variant: z.enum(['base', 'flipped', 'standalone']).default('standalone'),
+  flippedFactSummary: z.string().optional(),
+  taskId: z.string().regex(/^[1-5]\.[1-7]$/),
+  domainId: DomainIdSchema,
+  scenarioId: ScenarioIdSchema,
+  selectCount: z.number().int().min(1).max(3),
+  scenarioBrief: z.string().min(30),
+  stem: z.string().min(20),
+  decisiveConstraint: z.string().min(10),
+  options: z.array(QuestionOptionSchema).min(4).max(5),
+  primaryTrap: TrapCategorySchema,
+  driftStatus: DriftStatusSchema,
+  driftNote: z.string().optional(),
+  citations: z.array(CitationSchema).min(1),
+});
+export type QuestionItem = z.infer<typeof QuestionItemSchema>;
+
+export const FlipPairSchema = z.object({
+  pairId: z.string().min(3),
+  title: z.string().min(6),
+  scenarioId: ScenarioIdSchema,
+  taskId: z.string().regex(/^[1-5]\.[1-7]$/),
+  domainId: DomainIdSchema,
+  changedConstraintLabel: z.string().min(8),
+  whyDecisionFlips: z.string().min(20),
+  base: QuestionItemSchema,
+  flipped: QuestionItemSchema,
+});
+export type FlipPair = z.infer<typeof FlipPairSchema>;
+
+export const DriftCardSchema = z.object({
+  id: z.string().regex(/^DRIFT-\d{2}$/),
+  taskIds: z.array(z.string().regex(/^[1-5]\.[1-7]$/)).min(1),
+  topic: z.string().min(4),
+  examGuideAnswer: z.string().min(15),
+  liveDocsToday: z.string().min(15),
+  examTakeaway: z.string().min(15),
+  citations: z.array(CitationSchema).min(1),
+});
+export type DriftCard = z.infer<typeof DriftCardSchema>;
+
+export const LaptopLabSchema = z.object({
+  id: z.string().min(3),
+  number: z.number().int().min(1).max(6),
+  title: z.string().min(6),
+  domains: z.array(DomainIdSchema).min(1),
+  scenarioId: ScenarioIdSchema,
+  estimatedMinutes: z.number().int().min(10).max(90),
+  goal: z.string().min(15),
+  deliberateFailure: z.string().min(15),
+  steps: z.array(z.string().min(10)).min(3).max(6),
+  whatToVerify: z.string().min(15),
+});
+export type LaptopLab = z.infer<typeof LaptopLabSchema>;
+
+export interface DomainMeta {
+  id: DomainId;
+  number: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  shortTitle: string;
+  weight: number;
+  targetMockItems: number;
+  plainSummary: string;
+}
+
+export interface ScenarioMeta {
+  id: ScenarioId;
+  number: 1 | 2 | 3 | 4 | 5 | 6;
+  title: string;
+  shortTitle: string;
+  primaryDomains: readonly DomainId[];
+  summary: string;
+}
+
+export const DOMAINS: readonly DomainMeta[] = [
+  {
+    id: 'agentic-architecture',
+    number: 1,
+    title: 'Agentic Architecture & Orchestration',
+    shortTitle: 'Agentic Arch',
+    weight: 27,
+    targetMockItems: 16,
+    plainSummary: 'Agent loops, coordinator-subagent delegation, compliance hooks, and session state.',
+  },
+  {
+    id: 'tool-design-mcp',
+    number: 2,
+    title: 'Tool Design & MCP Integration',
+    shortTitle: 'Tools & MCP',
+    weight: 18,
+    targetMockItems: 11,
+    plainSummary: 'Clear tool boundaries, structured MCP errors, tool choice, MCP servers, and built-in tools.',
+  },
+  {
+    id: 'claude-code-config',
+    number: 3,
+    title: 'Claude Code Configuration & Workflows',
+    shortTitle: 'Claude Code',
+    weight: 20,
+    targetMockItems: 12,
+    plainSummary: 'CLAUDE.md hierarchy, skills, path-scoped rules, Plan Mode, and headless CI runs.',
+  },
+  {
+    id: 'prompt-engineering-structured-output',
+    number: 4,
+    title: 'Prompt Engineering & Structured Output',
+    shortTitle: 'Prompts & Schema',
+    weight: 20,
+    targetMockItems: 12,
+    plainSummary: 'Explicit criteria, few-shot examples, schema-enforced outputs, batches, and multi-pass review.',
+  },
+  {
+    id: 'context-management-reliability',
+    number: 5,
+    title: 'Context Management & Reliability',
+    shortTitle: 'Context & Reliability',
+    weight: 15,
+    targetMockItems: 9,
+    plainSummary: 'Long-session memory, escalation rules, error propagation, calibrated review, and provenance.',
+  },
+] as const;
+
+export const SCENARIOS: readonly ScenarioMeta[] = [
+  {
+    id: 'customer-support-agent',
+    number: 1,
+    title: 'Customer Support Resolution Agent',
+    shortTitle: 'Support Agent',
+    primaryDomains: ['agentic-architecture', 'tool-design-mcp', 'context-management-reliability'],
+    summary:
+      'Autonomous support resolution targeting 80%+ first-contact resolution while enforcing verification gates, refund caps, and clean human escalation.',
+  },
+  {
+    id: 'code-generation-claude-code',
+    number: 2,
+    title: 'Code Generation with Claude Code',
+    shortTitle: 'Code Gen',
+    primaryDomains: ['claude-code-config', 'context-management-reliability'],
+    summary:
+      'Multi-file feature work and refactoring using CLAUDE.md hierarchies, path-scoped rules, Plan Mode, Explore subagents, and session management.',
+  },
+  {
+    id: 'multi-agent-research',
+    number: 3,
+    title: 'Multi-Agent Research System',
+    shortTitle: 'Multi-Agent Research',
+    primaryDomains: ['agentic-architecture', 'tool-design-mcp', 'context-management-reliability'],
+    summary:
+      'Coordinator delegating isolated parallel subagents across heterogeneous sources with structured error propagation and strict citation provenance.',
+  },
+  {
+    id: 'developer-productivity-tooling',
+    number: 4,
+    title: 'Developer Productivity with Claude',
+    shortTitle: 'Dev Productivity',
+    primaryDomains: ['tool-design-mcp', 'claude-code-config', 'agentic-architecture'],
+    summary:
+      'Team-wide Claude Code + MCP tooling (skills, commands, MCP resources, built-in tool selection, scoped access) across shared repos.',
+  },
+  {
+    id: 'claude-code-ci-cd',
+    number: 5,
+    title: 'Claude Code for Continuous Integration',
+    shortTitle: 'Claude Code CI/CD',
+    primaryDomains: ['claude-code-config', 'prompt-engineering-structured-output'],
+    summary:
+      'Non-interactive headless PR review and test automation with -p, --output-format json, --json-schema, explicit criteria, and multi-pass review.',
+  },
+  {
+    id: 'structured-data-extraction',
+    number: 6,
+    title: 'Structured Data Extraction',
+    shortTitle: 'Data Extraction',
+    primaryDomains: ['prompt-engineering-structured-output', 'context-management-reliability'],
+    summary:
+      'High-volume document extraction combining tool_use JSON schemas, validation-retry loops, nullable fields, Message Batches API, and calibrated human review.',
+  },
+] as const;
+
+/** Persisted user progress types (stored in IndexedDB & portable JSON export) */
+export type FsrsRating = 'again' | 'hard' | 'good' | 'easy';
+
+export interface AttemptRecord {
+  id: string;
+  questionId: string;
+  taskId: string;
+  domainId: DomainId;
+  scenarioId: ScenarioId;
+  selectedOptionIds: string[];
+  correctOptionIds: string[];
+  isCorrect: boolean;
+  missedTraps: TrapCategory[];
+  elapsedMs: number;
+  mode: 'daily' | 'flip' | 'sprint' | 'mock';
+  contentVersion: string;
+  timestamp: string;
+}
+
+export interface TaskFsrsState {
+  taskId: string;
+  due: string;
+  stability: number;
+  difficulty: number;
+  elapsedDays: number;
+  scheduledDays: number;
+  reps: number;
+  lapses: number;
+  state: number;
+  lastReview?: string;
+}
+
+export interface ProgressBackupV1 {
+  schemaVersion: 1;
+  exportedAt: string;
+  contentVersion: string;
+  attempts: AttemptRecord[];
+  fsrsByTask: Record<string, TaskFsrsState>;
+  completedBriefIds: string[];
+  completedLabIds: string[];
+  flaggedQuestionIds: string[];
+  completedLabSteps?: Record<string, number[]>;
+}

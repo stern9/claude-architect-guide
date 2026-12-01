@@ -1,0 +1,373 @@
+import { useId } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+} from 'lucide-react';
+import {
+  TRAP_LABELS,
+  type FlipPair,
+  type TaskBrief,
+} from '../types/content';
+import {
+  ALL_FLIP_PAIRS,
+  ALL_TASK_BRIEFS,
+  getDriftCardsForTask,
+} from '../data';
+import { CitationList } from './CitationList';
+import { getDomainMeta } from './formatters';
+
+interface TaskBriefSheetProps {
+  brief: TaskBrief;
+  isCompleted: boolean;
+  isOverlay?: boolean;
+  backLabel?: string;
+  onToggleCompleted: (taskId: string) => void;
+  onClose: () => void;
+  onSelectTask?: (brief: TaskBrief) => void;
+  onLaunchFlipPair?: (pair: FlipPair) => void;
+}
+
+export function TaskBriefSheet({
+  brief,
+  isCompleted,
+  isOverlay = false,
+  backLabel = 'Back',
+  onToggleCompleted,
+  onClose,
+  onSelectTask,
+  onLaunchFlipPair,
+}: TaskBriefSheetProps) {
+  const codeCaptionId = useId();
+  const domain = getDomainMeta(brief.domainId);
+  const relatedDriftCards = getDriftCardsForTask(brief.id);
+  const matchingFlipPair = ALL_FLIP_PAIRS.find(
+    (p) =>
+      p.taskId === brief.id ||
+      p.base.taskId === brief.id ||
+      p.flipped.taskId === brief.id,
+  );
+
+  const currentIndex = ALL_TASK_BRIEFS.findIndex((b) => b.id === brief.id);
+  const prevBrief = currentIndex > 0 ? ALL_TASK_BRIEFS[currentIndex - 1] : null;
+  const nextBrief =
+    currentIndex >= 0 && currentIndex < ALL_TASK_BRIEFS.length - 1
+      ? ALL_TASK_BRIEFS[currentIndex + 1]
+      : null;
+
+  return (
+    <div
+      className={`min-h-dvh bg-canvas ${
+        isOverlay ? 'pb-sheet-safe' : 'pb-nav-clearance'
+      }`}
+    >
+      {/* Sticky Header */}
+      <div className="sticky top-0 z-20 border-b border-border-subtle bg-canvas px-4 pt-safe pb-2.5">
+        <div className="mx-auto flex max-w-prose items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-sm font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-elevated"
+          >
+            <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+            <span>{backLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleCompleted(brief.id)}
+            aria-pressed={isCompleted}
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+              isCompleted
+                ? 'border-success bg-surface-elevated text-success'
+                : 'border-border-subtle bg-surface text-foreground hover:border-border-strong hover:bg-surface-elevated'
+            }`}
+          >
+            {isCompleted ? (
+              <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-success" />
+            ) : (
+              <Circle
+                aria-hidden="true"
+                className="h-4 w-4 text-muted-foreground"
+              />
+            )}
+            <span>{isCompleted ? 'Read' : 'Mark read'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Reading Body */}
+      <article className="mx-auto max-w-prose divide-y divide-border-subtle px-4 text-base">
+        {/* Title */}
+        <header className="py-5">
+          <p className="text-xs font-medium text-muted-foreground">
+            Domain {domain.number} · {domain.shortTitle} ({domain.weight}%) ·
+            Lesson {brief.id}
+          </p>
+          <h1
+            tabIndex={-1}
+            className="mt-1.5 text-2xl leading-snug font-bold text-foreground outline-none"
+          >
+            {brief.title}
+          </h1>
+        </header>
+
+        {/* Key Rule */}
+        <section className="py-5">
+          <h2 className="text-xs font-semibold tracking-wider text-accent uppercase">
+            Key rule
+          </h2>
+          <p className="mt-2 text-base leading-relaxed font-semibold text-foreground">
+            {brief.oneLineRule}
+          </p>
+        </section>
+
+        {/* How It Works */}
+        <section className="space-y-3 py-5">
+          <h2 className="text-lg font-semibold text-foreground">
+            How it works
+          </h2>
+          <p className="text-base leading-relaxed text-secondary">
+            {brief.mentalModel}
+          </p>
+
+          <ul className="space-y-2.5 pt-1 text-base leading-relaxed text-secondary">
+            {brief.keyMechanics.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2.5">
+                <span className="mt-1 font-mono text-xs font-bold text-accent">
+                  {idx + 1}.
+                </span>
+                <span className="min-w-0 flex-1 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+
+          {brief.codeSnippet && (
+            <figure className="pt-2">
+              <figcaption
+                id={codeCaptionId}
+                className="mb-1.5 font-mono text-xs font-semibold text-muted-foreground"
+              >
+                {brief.codeSnippet.label}
+              </figcaption>
+              <pre
+                role="region"
+                aria-labelledby={codeCaptionId}
+                tabIndex={0}
+                className="overflow-x-auto rounded-xl border border-border-subtle bg-surface p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground"
+              >
+                <code>{brief.codeSnippet.code}</code>
+              </pre>
+            </figure>
+          )}
+        </section>
+
+        {/* Deep Dive & Worked Example (Collapsible when deepDive exists) */}
+        {brief.deepDive && (
+          <details className="group py-4">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-lg font-semibold text-foreground hover:text-accent">
+              <span>Deep dive &amp; worked example</span>
+              <ChevronDown
+                aria-hidden="true"
+                className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+              />
+            </summary>
+
+            <div className="mt-3 space-y-4 pb-1 text-base leading-relaxed text-secondary">
+              <p>{brief.deepDive.explanation}</p>
+
+              <div className="space-y-2 border-t border-border-subtle pt-3">
+                <h3 className="text-base font-semibold text-foreground">
+                  Worked example: {brief.deepDive.workedExample.title}
+                </h3>
+                <p>
+                  <strong className="font-semibold text-foreground">
+                    Scenario:
+                  </strong>{' '}
+                  {brief.deepDive.workedExample.scenario}
+                </p>
+                <p>
+                  <strong className="font-semibold text-accent">
+                    Right call:
+                  </strong>{' '}
+                  {brief.deepDive.workedExample.decision}
+                </p>
+                <p>
+                  <strong className="font-semibold text-foreground">
+                    Why:
+                  </strong>{' '}
+                  {brief.deepDive.workedExample.why}
+                </p>
+              </div>
+
+              <div className="border-t border-border-subtle pt-3">
+                <h3 className="text-base font-semibold text-foreground">
+                  Decision checklist
+                </h3>
+                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-base text-secondary">
+                  {brief.deepDive.decisionChecklist.map((check, idx) => (
+                    <li key={idx}>{check}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </details>
+        )}
+
+        {/* Tempting Wrong Answers */}
+        <section className="py-5">
+          <h2 className="text-lg font-semibold text-foreground">
+            Tempting wrong answers
+          </h2>
+          <ul role="list" className="mt-3 divide-y divide-border-subtle">
+            {brief.antiPatterns.map((ap, idx) => {
+              const trap = TRAP_LABELS[ap.trap];
+              return (
+                <li key={idx} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+                  <p className="text-xs font-medium text-danger">
+                    {trap.label}
+                  </p>
+                  <p className="text-base font-semibold text-foreground">
+                    &ldquo;{ap.temptingChoice}&rdquo;
+                  </p>
+                  <p className="text-base leading-relaxed text-secondary">
+                    <strong className="font-semibold text-foreground">
+                      Why it fails:
+                    </strong>{' '}
+                    {ap.whyItFails}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {/* On the Exam vs. Live Docs */}
+        {(Boolean(brief.driftNote) || relatedDriftCards.length > 0) && (
+          <section className="space-y-3 py-5">
+            <h2 className="text-lg font-semibold text-foreground">
+              On the exam vs. live docs
+            </h2>
+
+            {brief.driftNote && (
+              <p className="text-base leading-relaxed text-secondary">
+                {brief.driftNote}
+              </p>
+            )}
+
+            {relatedDriftCards.length > 0 && (
+              <div className="divide-y divide-border-subtle">
+                {relatedDriftCards.map((card) => (
+                  <div
+                    key={card.id}
+                    className="space-y-2 py-3 first:pt-1 last:pb-0"
+                  >
+                    <h3 className="text-base font-semibold text-foreground">
+                      {card.topic}
+                    </h3>
+                    <p className="text-sm leading-relaxed text-secondary">
+                      <strong className="font-semibold text-foreground">
+                        On the exam:
+                      </strong>{' '}
+                      {card.examGuideAnswer}
+                    </p>
+                    <p className="text-sm leading-relaxed text-secondary">
+                      <strong className="font-semibold text-foreground">
+                        In live docs today:
+                      </strong>{' '}
+                      {card.liveDocsToday}
+                    </p>
+                    <p className="text-sm leading-relaxed text-secondary">
+                      <strong className="font-semibold text-accent">
+                        What to remember:
+                      </strong>{' '}
+                      {card.examTakeaway}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Official Sources */}
+        <section className="py-5">
+          <h2 className="mb-2 text-lg font-semibold text-foreground">
+            Official sources
+          </h2>
+          <CitationList citations={brief.citations} />
+        </section>
+
+        {/* Non-overlay Footer Actions */}
+        {!isOverlay && (
+          <footer className="space-y-3 py-5">
+            {matchingFlipPair && onLaunchFlipPair && (
+              <button
+                type="button"
+                onClick={() => onLaunchFlipPair(matchingFlipPair)}
+                className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-border-strong bg-surface px-4 py-3 text-left transition-colors hover:bg-surface-elevated"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-accent">
+                    Practice Original → Twist pair
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-secondary">
+                    {matchingFlipPair.title}
+                  </p>
+                </div>
+                <ArrowRight
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-accent"
+                />
+              </button>
+            )}
+
+            {onSelectTask && (
+              <div className="grid grid-cols-2 gap-2.5">
+                {prevBrief ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTask(prevBrief);
+                      window.scrollTo({ top: 0, behavior: 'instant' });
+                    }}
+                    className="flex min-h-11 items-center justify-start gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-elevated"
+                  >
+                    <ArrowLeft
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="truncate">Lesson {prevBrief.id}</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
+
+                {nextBrief ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTask(nextBrief);
+                      window.scrollTo({ top: 0, behavior: 'instant' });
+                    }}
+                    className="flex min-h-11 items-center justify-end gap-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2 text-right text-sm font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-elevated"
+                  >
+                    <span className="truncate">Lesson {nextBrief.id}</span>
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 text-accent"
+                    />
+                  </button>
+                ) : (
+                  <div />
+                )}
+              </div>
+            )}
+          </footer>
+        )}
+      </article>
+    </div>
+  );
+}
