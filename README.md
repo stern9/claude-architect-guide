@@ -20,6 +20,27 @@ A phone-first, offline-capable study guide and active-recall trainer for the **C
 | **Domain Weights** | 27% / 18% / 20% / 20% / 15% across 5 domains (30 tasks) |
 | **Guide Status** | Version 1.1 (Nov 2026) — unchanged by the Dec 7, 2026 updates to other tracks |
 
+## Learning Resources & Sources Used
+
+All study material, blueprints, and questions are grounded strictly in verified official sources (zero third-party dumps or NDA-recalled items):
+
+- **Official Exam Guide & Program (Tier 0):**
+  - [Claude Certified Architect – Foundations Exam Guide (v1.1, Nov 2026 PDF)](https://cc.sj-cdn.net/instructor/6nizmqk8tpzpfjvt6qmmav7rh/public/1794946250/Claude_Certified_Architect_-_Foundations_Exam_Guide.pdf)
+  - [Anthropic Partner Academy — Certification Overview](https://anthropic-partners.skilljar.com/claude-certified-architect-foundations-certification) & [Official Prep Courses](https://anthropic-partners.skilljar.com/page/claude-certification-exam-prep-courses) (*Building with the Claude API*, *Claude Code in Action*, *Introduction to Model Context Protocol*)
+  - [Pearson VUE Anthropic Program Page](https://www.pearsonvue.com/us/en/anthropic.html)
+- **Primary Official Documentation (Tier 1):**
+  - [Claude Agent SDK Docs](https://code.claude.com/docs/en/agent-sdk/overview) — agent loops, subagents, hooks, sessions, TypeScript SDK
+  - [Claude Code Docs](https://code.claude.com/docs/en/common-workflows) — `CLAUDE.md` memory, settings, permissions, skills, subagents, hooks, headless CI, GitHub Actions, MCP
+  - [Claude Developer Platform Docs](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices) — tool use, MCP connector, structured outputs, strict tool use, batch processing, context windows/editing, citations, errors
+  - [Model Context Protocol Specification (`2026-07-28`)](https://modelcontextprotocol.io/specification/2026-07-28) & [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)
+- **Anthropic Engineering & Research Guides (Tier 2):**
+  - [*Building Effective Agents*](https://www.anthropic.com/research/building-effective-agents)
+  - [*How We Built Our Multi-Agent Research System*](https://www.anthropic.com/research/multi-agent-research-system)
+  - [*Writing Effective Tools for Agents*](https://www.anthropic.com/research/writing-tools-for-agents)
+  - [*Effective Context Engineering for AI Agents*](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)
+
+Complete per-domain URL registry (all links live-verified `HTTP 200`): [`docs/SOURCES.md`](docs/SOURCES.md)
+
 ## Multi-Model Build Process
 
 This guide was researched, built, and verified across multiple model families using disjoint ownership and independent blind review — no model graded its own work:
