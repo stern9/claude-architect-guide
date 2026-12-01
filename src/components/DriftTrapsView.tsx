@@ -18,6 +18,24 @@ interface DriftTrapsViewProps {
 
 const ALL_TRAP_KEYS = Object.keys(TRAP_LABELS) as TrapCategory[];
 
+function parseTaskId(taskId: string | undefined): [number, number] {
+  if (!taskId) return [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const [domainRaw, taskRaw] = taskId.split('.');
+  const domain = Number(domainRaw);
+  const task = Number(taskRaw);
+  return [
+    Number.isFinite(domain) ? domain : Number.POSITIVE_INFINITY,
+    Number.isFinite(task) ? task : Number.POSITIVE_INFINITY,
+  ];
+}
+
+const ORDERED_DRIFT_CARDS = [...DRIFT_CARDS].sort((a, b) => {
+  const [domainA, taskA] = parseTaskId(a.taskIds[0]);
+  const [domainB, taskB] = parseTaskId(b.taskIds[0]);
+  if (domainA !== domainB) return domainA - domainB;
+  return taskA - taskB;
+});
+
 const REVIEW_TABS: readonly { id: ReviewSubTab; label: string }[] = [
   { id: 'drift', label: 'Exam vs. Live Docs' },
   { id: 'traps', label: 'Mistake Patterns (6)' },
@@ -132,7 +150,7 @@ export function DriftTrapsView({
           </p>
 
           <div className="divide-y divide-border-subtle border-y border-border-subtle">
-            {DRIFT_CARDS.map((card) => (
+            {ORDERED_DRIFT_CARDS.map((card) => (
               <article key={card.id} className="space-y-3 py-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <h2 className="text-lg leading-snug font-semibold text-foreground">
@@ -147,7 +165,7 @@ export function DriftTrapsView({
                         onClick={() => onOpenTaskId(taskId)}
                         className="inline-flex min-h-11 items-center rounded-xl border border-border-subtle bg-surface px-3 py-1.5 font-mono text-xs font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-surface-elevated"
                       >
-                        Lesson {taskId}
+                        See Lesson {taskId}
                       </button>
                     ))}
                   </div>
