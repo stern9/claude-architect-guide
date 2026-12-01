@@ -2,6 +2,8 @@
 
 A phone-first, offline-capable study guide and active-recall trainer for the **Claude Certified Architect – Foundations (`CCAR-F`, Exam Guide v1.1, Nov 2026)** certification.
 
+**Live App:** [https://claude-architect-guide.pages.dev](https://claude-architect-guide.pages.dev)
+
 ## What's Inside
 
 - **100% Official Blueprint Coverage:** All **30 task statements** and **240 / 240 §6 bullets** from Exam Guide v1.1, with deep-dive explanations, worked examples, and checklists.
