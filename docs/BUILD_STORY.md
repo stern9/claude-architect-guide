@@ -133,5 +133,18 @@ Before declaring the app ready for sole-resource exam prep, we ran a brutal **3-
 | **Track 3A/3B/3C — 84 New Exam-Grade Items** | `claude-opus-5-5` (25 D1–D2), `claude-sonnet-5-5` (29 D3–D5), `claude-fable-5-2` (30 isolated sealed) | Authored to the psychometric spec extracted from Anthropic's 12 official samples: 24 code/config/trace artifacts (`≤42` cols × `≤14` lines), balanced keys (`A:31 B:30 C:29 D:32`), `12.7%` longest-option cue |
 | **Track 4 — Cross-Provider Blind Audit, Cue Probes, Isomorph Check & 82-State Live Audit** | `gpt-6.2-astra`, `gpt-6.2-sol`, `gemini-4-neon`, `claude-fable-5-2` | **`150 / 150 (100%)` cumulative blind agreement** (including `11/11` re-verify after de-isomorphing 11 sealed items), **0 `axe-core` WCAG violations across 82 live mobile scans** (`390×844` & `320×568`), **0 console errors**, plus final fixes for reload-timeout results display and backwards-clock FSRS clamping |
 
+---
+
+## Chapter 9: Guided Study-Path & Calm Retention UX Overhaul
+
+Real phone testing immediately revealed a Day-1 UX gap: opening `Today` felt overwhelming because it showed contradictory instructions, empty `0/0` readiness noise, passive lessons disconnected from practice, and an unguarded 1-tap Cold Checkpoint button.
+
+We ran a **6-model UX & retention panel** (`claude-fable-5-2`, `claude-opus-5-5`, `gpt-6.2-astra`, `deepseek/deepseek-flash`, `ollama/inkling-2-mini:latest`, `gemini-4-neon`) followed by a **4-model spec validation pass** (`fable`, `opus`, `astra`, `neon`) that caught subtle priority, FSRS, and checkpoint-seal edge cases before implementation:
+
+- **Study-Path Engine & Durable Seal (`gpt-6.2-sol`):** Added pure `src/engine/studyPath.ts` (`selectTodayHero`, `computeTodayMomentum`, `computeNextAppointment`, `computeTopicMastery`, `computeSessionPayoff`), safe 2-question `'lesson'` checks (excluded from `last50FirstExposures`, aggregated FSRS capped at `good`), idempotent `markBriefCompleted`, atomic `discardExamDraft({ releaseCheckpoint })`, and **58/58 Vitest tests** (including cross-timezone tests).
+- **Guided Mobile UI (`claude-opus-5-5`):** Replaced static Today cards with a single dynamic "Your Next Step" hero (Day-1 → `Lesson 1.1` → `Check yourself · 2 questions` → payoff summary with retention proof & tomorrow's FSRS appointment → `Done for today ✓`), folded a 5-row 30-topic mastery map into the Readiness row, reordered `Practice` (Quick Drills above Full Exams), mounted one shared Cold Checkpoint guard `<dialog>`, and added throttled foreground Service Worker update checks.
+- **Live Verification (`claude-fable-5-2`):** **255 / 255 live mobile assertions passed** at `390×844` and `320×568` with **0 P0 defects**, **0 `axe-core` WCAG violations across 42 states**, **0 horizontal overflow**, and **0 console errors** — followed by final P1 polish on mastery counts, pip borders, and copy.
+
+
 
 

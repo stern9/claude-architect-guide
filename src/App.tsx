@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent,
 } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { X } from 'lucide-react';
@@ -35,33 +36,47 @@ import {
 } from './data';
 import {
   buildColdCheckpoint,
+  buildDueReviewQueue,
   buildExamSimulation,
+  buildLessonCheck,
   buildScenarioSprint,
   buildSmartQueue,
   buildTrapDrill,
+  computeDueReviewTasks,
+  computeNextAppointment,
   computeReadiness,
+  computeTodayMomentum,
+  computeTopicMastery,
+  discardExamDraft,
   finalizeExamSession,
+  getEarlierMissedTaskIds,
   isStorageVolatile,
   isTaskDue,
   loadAllProgress,
+  markBriefCompleted,
   practicePool,
   saveAttempt,
   saveExamDraft,
   saveTaskFsrs,
   scheduleTaskReview,
   scoreExamDraft,
+  selectTodayHero,
   toggleBriefCompleted,
   toggleLabCompleted,
   toggleLabStep,
   toggleQuestionFlagged,
   type Progress,
+  type TodayHeroAction,
 } from './engine';
 import { BottomNav, type AppTab } from './components/BottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import type { LearnSubTab } from './components/LearnView';
 import type { ReviewSubTab } from './components/DriftTrapsView';
 import type { PracticeSubView } from './components/PracticeView';
-import type { SessionMode } from './components/QuestionSession';
+import type {
+  PreSessionSnapshot,
+  SessionMode,
+} from './components/QuestionSession';
 import type { FinalizedExamPayload } from './components/ExamSession';
 import { TodayView } from './components/TodayView';
 
@@ -110,9 +125,10 @@ const ExamSession = lazy(() =>
 );
 
 const ALL_TASK_IDS = ALL_TASK_BRIEFS.map((b) => b.id);
-const STARTER_HIDDEN_KEY = 'ccarf-guide-starter-dismissed-v1';
 const SIMULATION_DURATION_MS = 120 * 60 * 1000;
 const CHECKPOINT_DURATION_MS = 60 * 60 * 1000;
+const CLOCK_TICK_MS = 60 * 1000;
+const SW_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 const INITIAL_PROGRESS: Progress = {
   attempts: [],
@@ -133,6 +149,7 @@ interface ActiveSession {
   queue: QuestionItem[];
   mode: SessionMode;
   title: string;
+  preSessionSnapshot: PreSessionSnapshot;
 }
 
 interface ActiveExam {
@@ -165,20 +182,15 @@ function makeAttemptId(): string {
   return `att-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function readStarterHidden(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(STARTER_HIDDEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeStarterHidden(hidden: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(STARTER_HIDDEN_KEY, hidden ? '1' : '0');
-  } catch {
-    // Ignore storage restrictions
-  }
+function isOutsideDialog(event: PointerEvent<HTMLDialogElement>): boolean {
+  const { left, right, top, bottom } =
+    event.currentTarget.getBoundingClientRect();
+  return (
+    event.clientX < left ||
+    event.clientX > right ||
+    event.clientY < top ||
+    event.clientY > bottom
+  );
 }
 
 function buildFinalizeArtifacts(
@@ -277,6 +289,15 @@ export default function App() {
   const swUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(
     null,
   );
+  const swRegistrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const lastSwCheckRef = useRef<number>(Date.now());
+
+  // Shared Cold Checkpoint guard dialog
+  const checkpointDialogRef = useRef<HTMLDialogElement>(null);
+  const checkpointSaveButtonRef = useRef<HTMLButtonElement>(null);
+  const checkpointOpenerRef = useRef<HTMLElement | null>(null);
+  const checkpointStartingRef = useRef(false);
+  const checkpointBackdropPointer = useRef<number | null>(null);
 
   // Storage & environment state
   const [progress, setProgress] = useState<Progress>(INITIAL_PROGRESS);
@@ -303,7 +324,21 @@ export default function App() {
     null,
   );
   const [swUpdateReady, setSwUpdateReady] = useState(false);
-  const [starterHidden, setStarterHidden] = useState<boolean>(readStarterHidden);
+
+  // Local clock tick so day rollover and due reviews never go stale overnight
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now());
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    const interval = window.setInterval(tick, CLOCK_TICK_MS);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   // Backup drawer state (kept mounted once opened so native <dialog> restores focus cleanly)
   const [isBackupOpen, setIsBackupOpen] = useState(false);
@@ -347,8 +382,11 @@ export default function App() {
         draft.questionIds.every((id) => Boolean(getQuestionById(id)));
 
       if (draft.contentVersion !== CONTENT_PACK_VERSION || !hasAllQuestions) {
-        await saveExamDraft(null);
-        return { progress: { ...loaded, examDraft: null } };
+        // A checkpoint draft that can't be resumed still spends the seal.
+        const updated = await discardExamDraft({
+          releaseCheckpoint: draft.mode === 'checkpoint',
+        });
+        return { progress: updated };
       }
 
       if (Date.now() >= Date.parse(draft.deadlineAt)) {
@@ -506,6 +544,9 @@ export default function App() {
       navigator.serviceWorker
         .getRegistration()
         .then((reg) => {
+          if (reg && !swRegistrationRef.current) {
+            swRegistrationRef.current = reg;
+          }
           if (mounted && (navigator.serviceWorker.controller || reg?.active)) {
             setIsOfflineCached(true);
           }
@@ -520,6 +561,9 @@ export default function App() {
         },
         onOfflineReady() {
           if (mounted) setIsOfflineCached(true);
+        },
+        onRegisteredSW(_swUrl, registration) {
+          if (registration) swRegistrationRef.current = registration;
         },
       });
       swUpdateFnRef.current = updateSW;
@@ -539,6 +583,27 @@ export default function App() {
       }
     };
   }, [openExpiredExamResults, reconcileExamDraft]);
+
+  // Throttled foreground service worker update checks (never reloads by itself)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+    const maybeCheckForUpdate = () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const reg = swRegistrationRef.current;
+      if (!reg || reg.waiting || reg.installing) return;
+      if (Date.now() - lastSwCheckRef.current < SW_CHECK_INTERVAL_MS) return;
+      lastSwCheckRef.current = Date.now();
+      reg.update().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', maybeCheckForUpdate);
+    window.addEventListener('online', maybeCheckForUpdate);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeCheckForUpdate);
+      window.removeEventListener('online', maybeCheckForUpdate);
+    };
+  }, []);
 
   // Background visibilitychange & deadline auto-finalize when not inside ExamSession
   useEffect(() => {
@@ -813,11 +878,6 @@ export default function App() {
     ],
   );
 
-  const tasksWithQuestions = useMemo(
-    () => new Set(pool.map((q) => q.taskId)).size,
-    [pool],
-  );
-
   const { dueCount, unseenCount } = useMemo(() => {
     const now = new Date();
     const due = Object.values(progress.fsrsByTask).filter((state) =>
@@ -834,6 +894,88 @@ export default function App() {
     };
   }, [progress.fsrsByTask, progress.attempts, pool]);
 
+  // Refresh the clock whenever progress changes so freshly saved answers count immediately
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [progress]);
+
+  const canStartCheckpoint = SEALED_QUESTIONS.length > 0;
+
+  const momentum = useMemo(
+    () => computeTodayMomentum(progress.attempts, new Date(nowMs)),
+    [progress.attempts, nowMs],
+  );
+  const dueTasks = useMemo(
+    () => computeDueReviewTasks(progress.fsrsByTask, new Date(nowMs)),
+    [progress.fsrsByTask, nowMs],
+  );
+  const nextAppointment = useMemo(
+    () => computeNextAppointment(progress.fsrsByTask, new Date(nowMs)),
+    [progress.fsrsByTask, nowMs],
+  );
+  const mastery = useMemo(
+    () =>
+      computeTopicMastery(
+        ALL_TASK_BRIEFS,
+        progress.completedBriefIds,
+        progress.attempts,
+        progress.fsrsByTask,
+        new Date(nowMs),
+      ),
+    [progress.completedBriefIds, progress.attempts, progress.fsrsByTask, nowMs],
+  );
+  const todayHero = useMemo(
+    () =>
+      selectTodayHero({
+        attempts: progress.attempts,
+        completedBriefIds: progress.completedBriefIds,
+        examDraft: progress.examDraft ?? null,
+        examResults: progress.examResults ?? [],
+        checkpointReleased: Boolean(progress.checkpointReleased),
+        canStartCheckpoint,
+        readiness,
+        momentum,
+        dueTasks,
+        allBriefs: ALL_TASK_BRIEFS,
+        pool,
+        now: new Date(nowMs),
+      }),
+    [
+      progress.attempts,
+      progress.completedBriefIds,
+      progress.examDraft,
+      progress.examResults,
+      progress.checkpointReleased,
+      canStartCheckpoint,
+      readiness,
+      momentum,
+      dueTasks,
+      pool,
+      nowMs,
+    ],
+  );
+  const nextUnreadBrief = useMemo(() => {
+    const completed = new Set(progress.completedBriefIds);
+    return (
+      [...ALL_TASK_BRIEFS]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .find((b) => !completed.has(b.id)) ?? null
+    );
+  }, [progress.completedBriefIds]);
+  const currentStage: 1 | 2 | 3 = !readiness.checklist.allTasksAttempted
+    ? 1
+    : !readiness.checklist.latestSimulationPassed
+      ? 2
+      : 3;
+  const selectedLessonCheckCount = useMemo(
+    () =>
+      selectedBrief
+        ? buildLessonCheck(pool, selectedBrief.id, progress.attempts, 2, () => 0)
+            .length
+        : 0,
+    [pool, selectedBrief, progress.attempts],
+  );
+
   // Practice session launchers
   const launchSession = (
     queue: QuestionItem[],
@@ -841,6 +983,16 @@ export default function App() {
     title: string,
   ) => {
     if (queue.length === 0) return;
+    const snapshotNow = new Date();
+    const preSessionSnapshot: PreSessionSnapshot = {
+      coveredTasks: readiness.coveredTasks,
+      earlierMissedTaskIds: getEarlierMissedTaskIds(
+        progress.attempts,
+        snapshotNow,
+      ),
+      todayAnsweredBefore: computeTodayMomentum(progress.attempts, snapshotNow)
+        .todayAnswered,
+    };
     pushNavHistory({
       hasSession: true,
       hasExam: false,
@@ -856,6 +1008,7 @@ export default function App() {
       queue,
       mode,
       title,
+      preSessionSnapshot,
     });
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
@@ -934,11 +1087,74 @@ export default function App() {
     void startNewExam('mock');
   };
 
+  const checkpointBlocked =
+    Boolean(progress.examDraft) ||
+    Boolean(progress.checkpointReleased) ||
+    readiness.checkpointSummary.completed ||
+    !canStartCheckpoint;
+
   const handleStartColdCheckpoint = () => {
-    if (progress.checkpointReleased || readiness.checkpointSummary.completed) {
+    if (
+      progressRef.current.examDraft ||
+      progress.checkpointReleased ||
+      readiness.checkpointSummary.completed ||
+      !canStartCheckpoint
+    ) {
       return;
     }
     void startNewExam('checkpoint');
+  };
+
+  // Every Cold Checkpoint entry point (Today, Practice, Progress) routes through this guard.
+  const requestColdCheckpoint = () => {
+    if (checkpointBlocked) return;
+    const dialog = checkpointDialogRef.current;
+    if (!dialog || dialog.open) return;
+    checkpointOpenerRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    checkpointStartingRef.current = false;
+    dialog.showModal();
+    checkpointSaveButtonRef.current?.focus();
+  };
+
+  const handleCheckpointDialogClose = () => {
+    checkpointBackdropPointer.current = null;
+    if (checkpointStartingRef.current) {
+      checkpointStartingRef.current = false;
+      return;
+    }
+    const opener = checkpointOpenerRef.current;
+    checkpointOpenerRef.current = null;
+    if (opener?.isConnected) opener.focus();
+  };
+
+  const handleConfirmCheckpoint = () => {
+    checkpointStartingRef.current = true;
+    checkpointDialogRef.current?.close();
+    handleStartColdCheckpoint();
+  };
+
+  const handleCheckpointPointerDown = (
+    event: PointerEvent<HTMLDialogElement>,
+  ) => {
+    if (
+      'closedBy' in event.currentTarget ||
+      !event.isPrimary ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    checkpointBackdropPointer.current = isOutsideDialog(event)
+      ? event.pointerId
+      : null;
+  };
+
+  const handleCheckpointPointerUp = (event: PointerEvent<HTMLDialogElement>) => {
+    if (checkpointBackdropPointer.current !== event.pointerId) return;
+    checkpointBackdropPointer.current = null;
+    if (isOutsideDialog(event)) event.currentTarget.close();
   };
 
   const handleResumeExam = () => {
@@ -988,10 +1204,15 @@ export default function App() {
     [],
   );
 
-  const handleDiscardExamDraft = () => {
-    void runGuardedMutation(async () => {
-      await saveExamDraft(null);
-    });
+  const handleDiscardExamDraft = (releaseCheckpoint?: boolean) => {
+    const draft = progressRef.current.examDraft;
+    void runGuardedMutation(() =>
+      discardExamDraft({
+        releaseCheckpoint: draft
+          ? draft.mode === 'checkpoint'
+          : Boolean(releaseCheckpoint),
+      }),
+    );
   };
 
   const handleStartSmartQueue = () => {
@@ -1013,6 +1234,54 @@ export default function App() {
       progress.attempts,
     );
     launchSession(refresher, 'daily', "Today's Practice");
+  };
+
+  const handleStartDiagnostic = () => {
+    const queue = buildSmartQueue(
+      pool,
+      progress.fsrsByTask,
+      progress.attempts,
+      5,
+    );
+    launchSession(queue, 'daily', 'Quick diagnostic');
+  };
+
+  const handleStartLessonCheck = (taskId: string) => {
+    const queue = buildLessonCheck(pool, taskId, progress.attempts, 2);
+    launchSession(queue, 'lesson', `Lesson ${taskId} · Check yourself`);
+  };
+
+  const handleStartDueReviews = () => {
+    const queue = buildDueReviewQueue(
+      pool,
+      progress.fsrsByTask,
+      progress.attempts,
+      5,
+      new Date(nowMs),
+    );
+    if (queue.length === 0) {
+      handleStartSmartQueue();
+      return;
+    }
+    launchSession(queue, 'daily', 'Due reviews');
+  };
+
+  const handleStartUncoveredTopics = (taskIds: string[]) => {
+    const queue = taskIds
+      .flatMap((taskId) =>
+        buildLessonCheck(pool, taskId, progress.attempts, 1),
+      )
+      .slice(0, 5);
+    if (queue.length === 0) {
+      handleStartSmartQueue();
+      return;
+    }
+    launchSession(queue, 'daily', 'New topics');
+  };
+
+  const handleLessonCheckComplete = async (taskId: string) => {
+    await markBriefCompleted(taskId);
+    await refreshProgress();
   };
 
   const handleLaunchFlipPair = (pair: FlipPair) => {
@@ -1248,14 +1517,64 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const handleHideStarter = () => {
-    setStarterHidden(true);
-    writeStarterHidden(true);
+  // Leave the summary for a lesson by replacing the session's history entry (no popstate race).
+  const handleSessionForward = (taskId: string) => {
+    const brief = getTaskBrief(taskId);
+    if (!brief) {
+      handleExitSession();
+      return;
+    }
+    try {
+      window.history.replaceState(
+        buildSnapshot({
+          activeTab: 'learn',
+          todaySheet: 'none',
+          selectedBriefId: brief.id,
+          overlayBriefId: null,
+          hasSession: false,
+          hasExam: false,
+        }),
+        '',
+      );
+    } catch {
+      // Ignore history restrictions in sandboxed environments
+    }
+    setOverlayBrief(null);
+    setActiveSession(null);
+    setTodaySheet('none');
+    setLearnScrollY(0);
+    setSelectedBrief(brief);
+    setActiveTab('learn');
+    window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const handleShowStarter = () => {
-    setStarterHidden(false);
-    writeStarterHidden(false);
+  const handleHeroAction = (action: TodayHeroAction) => {
+    switch (action.kind) {
+      case 'resume-exam':
+        handleResumeExam();
+        return;
+      case 'next-lesson':
+        handleOpenTaskById(action.taskId);
+        return;
+      case 'due-reviews':
+        handleStartDueReviews();
+        return;
+      case 'uncovered-topics':
+        handleStartUncoveredTopics(action.taskIds);
+        return;
+      case 'diagnostic':
+        handleStartDiagnostic();
+        return;
+      case 'daily-practice':
+        handleStartSmartQueue();
+        return;
+      case 'simulation':
+        handleStartExamSimulation();
+        return;
+      case 'checkpoint':
+        requestColdCheckpoint();
+        return;
+    }
   };
 
   const handleApplySwUpdate = () => {
@@ -1271,7 +1590,10 @@ export default function App() {
     [progress.completedBriefIds],
   );
 
-  const canStartCheckpoint = SEALED_QUESTIONS.length > 0;
+  const checkpointCoveredTasks = readiness.coveredTasks;
+  const checkpointNeedsCoverage = checkpointCoveredTasks < ALL_TASK_IDS.length;
+  const checkpointNeedsSimulation = !readiness.checklist.latestSimulationPassed;
+  const checkpointHasUnmet = checkpointNeedsCoverage || checkpointNeedsSimulation;
 
   return (
     <div className="min-h-dvh w-full overflow-x-clip bg-canvas text-foreground">
@@ -1417,6 +1739,12 @@ export default function App() {
                       onSaveFsrs={handleSaveFsrs}
                       onOpenTaskBrief={handleOpenTaskById}
                       onExit={handleExitSession}
+                      onLessonCheckComplete={handleLessonCheckComplete}
+                      preSessionSnapshot={activeSession.preSessionSnapshot}
+                      postCoveredTasks={readiness.coveredTasks}
+                      totalTasks={ALL_TASK_IDS.length}
+                      nextUnreadBrief={nextUnreadBrief}
+                      onForwardAction={handleSessionForward}
                     />
                   </Suspense>
                 </div>
@@ -1438,8 +1766,7 @@ export default function App() {
               <Suspense fallback={<LoadingStatus label="Loading view…" />}>
                 {activeTab === 'today' && todaySheet === 'guide' && (
                   <GuideSheet
-                    starterHidden={starterHidden}
-                    onShowStarter={handleShowStarter}
+                    currentStage={currentStage}
                     onClose={handleCloseTodaySheet}
                     onNavigateTab={(tab) => handleSelectTab(tab)}
                   />
@@ -1450,12 +1777,13 @@ export default function App() {
                     readiness={readiness}
                     completedBriefIds={progress.completedBriefIds}
                     canStartCheckpoint={canStartCheckpoint}
+                    checkpointReleased={Boolean(progress.checkpointReleased)}
                     hasActiveDraft={Boolean(progress.examDraft)}
                     onClose={handleCloseTodaySheet}
                     onOpenDomainInLearn={handleOpenDomainInLearn}
                     onPracticeDomain={handlePracticeDomain}
                     onStartScenarioDraw={handleStartScenarioSprint}
-                    onStartColdCheckpoint={handleStartColdCheckpoint}
+                    onStartColdCheckpoint={requestColdCheckpoint}
                     onOpenPracticeTab={() => handleSelectTab('practice')}
                   />
                 )}
@@ -1463,20 +1791,20 @@ export default function App() {
                 {activeTab === 'today' && todaySheet === 'none' && (
                   <TodayView
                     isOnline={isOnline}
-                    dueCount={dueCount}
-                    unseenCount={unseenCount}
-                    tasksWithQuestions={tasksWithQuestions}
+                    attemptCount={progress.attempts.length}
                     readiness={readiness}
                     examDraft={progress.examDraft ?? null}
-                    starterHidden={starterHidden}
                     swUpdateReady={swUpdateReady}
+                    hero={todayHero}
+                    momentum={momentum}
+                    mastery={mastery}
+                    nextAppointment={nextAppointment}
+                    onHeroAction={handleHeroAction}
                     onResumeExam={handleResumeExam}
-                    onHideStarter={handleHideStarter}
                     onApplySwUpdate={handleApplySwUpdate}
                     onOpenGuide={() => handleOpenTodaySheet('guide')}
                     onOpenProgress={() => handleOpenTodaySheet('progress')}
                     onOpenBackup={openBackupDrawer}
-                    onStartSmartQueue={handleStartSmartQueue}
                     onOpenReviewDrift={() => handleOpenReviewSection('drift')}
                     onOpenReviewTraps={() => handleOpenReviewSection('traps')}
                   />
@@ -1491,6 +1819,8 @@ export default function App() {
                     onClose={handleCloseBriefInLearn}
                     onSelectTask={(next) => setSelectedBrief(next)}
                     onLaunchFlipPair={handleLaunchFlipPair}
+                    lessonCheckCount={selectedLessonCheckCount}
+                    onStartLessonCheck={handleStartLessonCheck}
                   />
                 )}
 
@@ -1550,7 +1880,7 @@ export default function App() {
                     onLaunchFlipPair={handleLaunchFlipPair}
                     onStartScenarioSprint={handleStartScenarioSprint}
                     onStartExamSimulation={handleStartExamSimulation}
-                    onStartColdCheckpoint={handleStartColdCheckpoint}
+                    onStartColdCheckpoint={requestColdCheckpoint}
                     onStartSavedReview={(questions) =>
                       launchSession(
                         questions,
@@ -1585,6 +1915,68 @@ export default function App() {
         {isLoaded && !loadError && !activeSession && !activeExam && (
           <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
         )}
+
+        {/* ONE shared Cold Checkpoint guard for Today, Practice, and Progress */}
+        <dialog
+          ref={checkpointDialogRef}
+          aria-labelledby="checkpoint-guard-title"
+          aria-describedby="checkpoint-guard-body"
+          {...({ closedby: 'any' } as Record<string, string>)}
+          onClose={handleCheckpointDialogClose}
+          onPointerDown={handleCheckpointPointerDown}
+          onPointerUp={handleCheckpointPointerUp}
+          className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl border border-border-strong bg-surface p-5 text-foreground shadow-2xl"
+        >
+          <h2
+            id="checkpoint-guard-title"
+            className="text-lg font-bold text-foreground"
+          >
+            {checkpointHasUnmet
+              ? 'Save the Cold Checkpoint for last?'
+              : 'Start the Cold Checkpoint?'}
+          </h2>
+          <div
+            id="checkpoint-guard-body"
+            className="mt-2 space-y-2 text-sm leading-relaxed text-secondary"
+          >
+            {checkpointHasUnmet && (
+              <ul className="list-disc space-y-1 pl-5">
+                {checkpointNeedsCoverage && (
+                  <li>
+                    You&apos;ve covered {checkpointCoveredTasks} of{' '}
+                    {ALL_TASK_IDS.length} topics so far.
+                  </li>
+                )}
+                {checkpointNeedsSimulation && (
+                  <li>You haven&apos;t passed an Exam Simulation yet.</li>
+                )}
+              </ul>
+            )}
+            <p>
+              You have 60 minutes for 30 unseen questions. Once you open them,
+              they&apos;re no longer cold.
+            </p>
+          </div>
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              ref={checkpointSaveButtonRef}
+              type="button"
+              onClick={() => checkpointDialogRef.current?.close()}
+              className="min-h-11 rounded-xl bg-accent px-3 py-2 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
+            >
+              Save for later
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmCheckpoint}
+              className="min-h-11 rounded-xl border border-border-subtle bg-canvas px-3 py-2 text-sm font-semibold text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+            >
+              {checkpointHasUnmet
+                ? 'Start 60-min checkpoint anyway'
+                : 'Start 60-min checkpoint'}
+            </button>
+          </div>
+        </dialog>
       </div>
     </div>
   );

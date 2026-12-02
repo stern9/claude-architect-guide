@@ -361,7 +361,7 @@ export const AttemptRecordSchema = z.object({
   isCorrect: z.boolean(),
   missedTraps: z.array(TrapCategorySchema),
   elapsedMs: nonnegativeNumber,
-  mode: z.enum(['daily', 'scenario', 'flip', 'trap', 'mock', 'checkpoint']),
+  mode: z.enum(['daily', 'scenario', 'flip', 'trap', 'mock', 'checkpoint', 'lesson']),
   guessed: z.boolean().optional(),
   contentVersion: idSchema,
   timestamp: timestampSchema,

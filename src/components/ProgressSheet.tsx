@@ -24,6 +24,7 @@ interface ProgressSheetProps {
   readiness: ReadinessSummary;
   completedBriefIds: string[];
   canStartCheckpoint: boolean;
+  checkpointReleased: boolean;
   hasActiveDraft: boolean;
   onClose: () => void;
   onOpenDomainInLearn: (domainId: DomainId) => void;
@@ -81,6 +82,7 @@ export function ProgressSheet({
   readiness,
   completedBriefIds,
   canStartCheckpoint,
+  checkpointReleased,
   hasActiveDraft,
   onClose,
   onOpenDomainInLearn,
@@ -391,14 +393,26 @@ export function ProgressSheet({
                 are unlocked in practice.
               </p>
             </div>
+          ) : checkpointReleased ? (
+            <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+              <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-success"
+                />
+                <span>
+                  Cold Checkpoint finished — 30 questions unlocked in practice
+                </span>
+              </p>
+            </div>
           ) : (
             <div className="space-y-3 rounded-2xl border border-border-subtle bg-surface p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-foreground">
                   Not taken yet
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  One-time check
+                <span className="text-xs font-semibold text-accent">
+                  One time · save for last
                 </span>
               </div>
               <p className="text-sm leading-relaxed text-secondary">

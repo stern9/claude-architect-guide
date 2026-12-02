@@ -4,7 +4,8 @@ export {
 } from './scoring';
 export * from './fsrs';
 export {
-  buildColdCheckpoint, buildExamSimulation, buildScenarioSprint, buildSmartQueue, buildTrapDrill, practicePool,
+  buildColdCheckpoint, buildDueReviewQueue, buildExamSimulation, buildLessonCheck, buildScenarioSprint,
+  buildSmartQueue, buildTrapDrill, practicePool,
   type ExamQuestionSet, type ExamSimulationOptions,
 } from './queue';
 export {
@@ -14,3 +15,4 @@ export {
   type ScenarioDraw,
 } from './readiness';
 export * from './storage';
+export * from './studyPath';

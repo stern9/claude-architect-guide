@@ -169,7 +169,8 @@ export function computeReadiness(
       firstByFamily.set(familyId, current);
     }
   }
-  const unseen = [...firstByFamily.values()];
+  // A family first encountered in a lesson has already been seen when it reappears in practice.
+  const unseen = [...firstByFamily.values()].filter(({ mode }) => mode !== 'lesson');
   const windowAttempts = [...unseen].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     .slice(0, FIRST_EXPOSURE_TARGET);
   const windowCorrect = windowAttempts.filter(({ guessed, isCorrect }) => isCorrect && !guessed).length;

@@ -27,6 +27,8 @@ import {
 import { getFlipPair, getSiblingQuestion } from '../data';
 import { evaluateAnswer, type AnswerEvaluation } from '../engine/scoring';
 import { scheduleTaskReview } from '../engine/fsrs';
+import { computeSessionPayoff } from '../engine/studyPath';
+import { formatAppointment } from '../copy';
 import { CitationList } from './CitationList';
 import {
   formatNextInterval,
@@ -35,7 +37,13 @@ import {
   getScenarioMeta,
 } from './formatters';
 
-export type SessionMode = 'daily' | 'flip' | 'sprint' | 'scenario' | 'trap';
+export type SessionMode = 'daily' | 'flip' | 'sprint' | 'scenario' | 'trap' | 'lesson';
+
+export interface PreSessionSnapshot {
+  coveredTasks: number;
+  earlierMissedTaskIds: Set<string>;
+  todayAnsweredBefore: number;
+}
 
 interface QuestionSessionProps {
   initialQueue: QuestionItem[];
@@ -49,6 +57,13 @@ interface QuestionSessionProps {
   onSaveFsrs: (nextFsrs: TaskFsrsState) => Promise<void>;
   onOpenTaskBrief: (taskId: string) => void;
   onExit: () => void;
+  /** Called once after the final answer of a lesson check is saved. */
+  onLessonCheckComplete?: (taskId: string) => Promise<void> | void;
+  preSessionSnapshot?: PreSessionSnapshot;
+  postCoveredTasks?: number;
+  totalTasks?: number;
+  nextUnreadBrief?: { id: string; title: string } | null;
+  onForwardAction?: (taskId: string) => void;
 }
 
 interface SessionResultItem {
@@ -58,13 +73,27 @@ interface SessionResultItem {
   isCorrect: boolean;
   elapsedMs: number;
   missedTraps: TrapCategory[];
+  guessed?: boolean;
 }
 
 interface PendingSave {
   record: AttemptRecord;
-  nextFsrs: TaskFsrsState;
+  /** Null when this answer does not update the schedule (non-final lesson-check answers). */
+  nextFsrs: TaskFsrsState | null;
   attemptSaved: boolean;
   fsrsSaved: boolean;
+  /** Set on the final answer of a lesson check so the lesson is marked read after saving. */
+  lessonTaskId: string | null;
+  lessonCompleted: boolean;
+}
+
+/** One aggregated rating for a lesson check: any miss or guess means again, otherwise good (never easy). */
+function lessonCheckRating(
+  results: Pick<SessionResultItem, 'isCorrect' | 'guessed'>[],
+): FsrsRating {
+  return results.some((item) => !item.isCorrect || item.guessed)
+    ? 'again'
+    : 'good';
 }
 
 const PREF_STEM_FIRST_KEY = 'ccarf-pref-stem-first-v1';
@@ -133,7 +162,16 @@ export function QuestionSession({
   onSaveFsrs,
   onOpenTaskBrief,
   onExit,
+  onLessonCheckComplete,
+  preSessionSnapshot,
+  postCoveredTasks,
+  totalTasks = 30,
+  nextUnreadBrief = null,
+  onForwardAction,
 }: QuestionSessionProps) {
+  const isLessonCheck = mode === 'lesson';
+  // Pre-session schedule snapshot so a lesson check produces exactly one idempotent update.
+  const initialFsrsRef = useRef<Record<string, TaskFsrsState>>({ ...fsrsByTask });
   const instanceId = useId();
   const leaveDialogTitleId = `${instanceId}-leave-title`;
   const selectHintId = `${instanceId}-select-hint`;
@@ -405,13 +443,17 @@ export function QuestionSession({
         await onSaveAttempt(pending.record);
         pending.attemptSaved = true;
       }
-      if (!pending.fsrsSaved) {
+      if (!pending.fsrsSaved && pending.nextFsrs) {
         await onSaveFsrs(pending.nextFsrs);
-        pending.fsrsSaved = true;
         latestFsrsRef.current = {
           ...latestFsrsRef.current,
           [pending.nextFsrs.taskId]: pending.nextFsrs,
         };
+      }
+      pending.fsrsSaved = true;
+      if (pending.lessonTaskId && !pending.lessonCompleted) {
+        await onLessonCheckComplete?.(pending.lessonTaskId);
+        pending.lessonCompleted = true;
       }
       return true;
     } catch (err) {
@@ -449,13 +491,35 @@ export function QuestionSession({
     const finalElapsed = Math.max(500, readActiveElapsed());
     const now = new Date();
     const result = evaluateAnswer(question, selectedIds);
-    const autoRating: FsrsRating = result.isCorrect ? 'good' : 'again';
-    const nextFsrs = scheduleTaskReview(
-      baseFsrsRef.current,
-      question.taskId,
-      autoRating,
-      now,
-    );
+    const resultItem: SessionResultItem = {
+      question,
+      selectedIds: [...selectedIds],
+      evaluation: result,
+      isCorrect: result.isCorrect,
+      elapsedMs: finalElapsed,
+      missedTraps: result.missedTraps,
+    };
+    const resultsAfter = [
+      ...sessionResults.filter((item) => item.question.id !== question.id),
+      resultItem,
+    ];
+    const isFinalLessonAnswer =
+      isLessonCheck && currentIndex + 1 >= queue.length;
+    const nextFsrs = isLessonCheck
+      ? isFinalLessonAnswer
+        ? scheduleTaskReview(
+            initialFsrsRef.current[question.taskId],
+            question.taskId,
+            lessonCheckRating(resultsAfter),
+            now,
+          )
+        : null
+      : scheduleTaskReview(
+          baseFsrsRef.current,
+          question.taskId,
+          result.isCorrect ? 'good' : 'again',
+          now,
+        );
 
     const attemptRecord: AttemptRecord = {
       id: attemptId,
@@ -478,6 +542,8 @@ export function QuestionSession({
       nextFsrs,
       attemptSaved: false,
       fsrsSaved: false,
+      lessonTaskId: isFinalLessonAnswer ? question.taskId : null,
+      lessonCompleted: false,
     };
 
     setElapsedMs(finalElapsed);
@@ -486,14 +552,7 @@ export function QuestionSession({
     setCompletedQuestionIds((prev) => new Set(prev).add(question.id));
     setSessionResults((prev) => [
       ...prev.filter((item) => item.question.id !== question.id),
-      {
-        question,
-        selectedIds: [...selectedIds],
-        evaluation: result,
-        isCorrect: result.isCorrect,
-        elapsedMs: finalElapsed,
-        missedTraps: result.missedTraps,
-      },
+      resultItem,
     ]);
 
     setEvaluation(result);
@@ -513,16 +572,32 @@ export function QuestionSession({
     if (!pendingSaveRef.current) return;
 
     const nextGuessed = !markedGuessed;
-    const targetRating: FsrsRating = nextGuessed ? 'again' : 'good';
-    const nextFsrs = scheduleTaskReview(
-      baseFsrsRef.current,
-      question.taskId,
-      targetRating,
-      reviewTimestamp,
+    const previous = pendingSaveRef.current;
+    const resultsAfter = sessionResults.map((item) =>
+      item.question.id === question.id
+        ? { ...item, guessed: nextGuessed }
+        : item,
     );
+    const isFinalLessonAnswer =
+      isLessonCheck && currentIndex + 1 >= queue.length;
+    const nextFsrs = isLessonCheck
+      ? isFinalLessonAnswer
+        ? scheduleTaskReview(
+            initialFsrsRef.current[question.taskId],
+            question.taskId,
+            lessonCheckRating(resultsAfter),
+            reviewTimestamp,
+          )
+        : null
+      : scheduleTaskReview(
+          baseFsrsRef.current,
+          question.taskId,
+          nextGuessed ? 'again' : 'good',
+          reviewTimestamp,
+        );
 
     const updatedRecord: AttemptRecord = {
-      ...pendingSaveRef.current.record,
+      ...previous.record,
       guessed: nextGuessed,
     };
 
@@ -531,11 +606,14 @@ export function QuestionSession({
       nextFsrs,
       attemptSaved: false,
       fsrsSaved: false,
+      lessonTaskId: previous.lessonTaskId,
+      lessonCompleted: previous.lessonCompleted,
     };
 
     const ok = await flushPendingSave();
     if (ok) {
       setMarkedGuessed(nextGuessed);
+      setSessionResults(resultsAfter);
     }
   };
 
@@ -626,6 +704,31 @@ export function QuestionSession({
     const uniqueTraps = [
       ...new Set(sessionResults.flatMap((r) => r.missedTraps)),
     ];
+    const payoff =
+      preSessionSnapshot && totalCount > 0
+        ? computeSessionPayoff({
+            sessionMode: mode,
+            sessionResults,
+            preSnapshot: preSessionSnapshot,
+            postCoveredTasks: Math.max(
+              postCoveredTasks ?? preSessionSnapshot.coveredTasks,
+              preSessionSnapshot.coveredTasks,
+            ),
+            nextUnreadBrief,
+            fsrsByTask,
+            now: new Date(),
+          })
+        : null;
+    const appointmentLine = payoff
+      ? formatAppointment(payoff.nextAppointment)
+      : null;
+    const forwardTarget =
+      payoff?.forwardAction === 'review-lesson' && payoff.missedBriefId
+        ? { taskId: payoff.missedBriefId, label: `Review Lesson ${payoff.missedBriefId}` }
+        : payoff?.forwardAction === 'next-lesson' && nextUnreadBrief
+          ? { taskId: nextUnreadBrief.id, label: `Next: Lesson ${nextUnreadBrief.id}` }
+          : null;
+    const showForward = Boolean(forwardTarget && onForwardAction);
 
     return (
       <div className="min-h-dvh bg-canvas px-4 pt-safe pb-sheet-safe">
@@ -651,6 +754,53 @@ export function QuestionSession({
             </section>
           ) : (
             <>
+              {payoff && (
+                <section aria-labelledby={`${instanceId}-moved`} className="space-y-3 py-5">
+                  <h2
+                    id={`${instanceId}-moved`}
+                    className="text-lg font-semibold text-foreground"
+                  >
+                    What moved
+                  </h2>
+                  <ul role="list" className="space-y-1.5 text-base text-secondary">
+                    <li>
+                      Topics covered{' '}
+                      <span className="font-mono font-semibold text-foreground">
+                        {payoff.coveredAfter > payoff.coveredBefore
+                          ? `${payoff.coveredBefore} → ${payoff.coveredAfter}`
+                          : payoff.coveredAfter}
+                      </span>{' '}
+                      of {totalTasks}
+                    </li>
+                    <li className={payoff.goalMet ? 'font-semibold text-success' : undefined}>
+                      {payoff.goalMet ? (
+                        "Today's goal met ✓"
+                      ) : (
+                        <>
+                          Today:{' '}
+                          <span className="font-mono font-semibold text-foreground">
+                            {payoff.todayAnswered}/5
+                          </span>
+                        </>
+                      )}
+                    </li>
+                  </ul>
+
+                  {payoff.retentionProofTaskId && (
+                    <p className="rounded-xl border border-success bg-surface px-3.5 py-3 text-sm leading-relaxed font-medium text-foreground">
+                      Last time you missed Lesson {payoff.retentionProofTaskId}{' '}
+                      — today you spotted it.
+                    </p>
+                  )}
+
+                  <p className="text-sm text-muted-foreground">
+                    {appointmentLine
+                      ? `Next up: ${appointmentLine}`
+                      : 'All caught up for now'}
+                  </p>
+                </section>
+              )}
+
               {/* Score & Pace Row */}
               <section className="py-5">
                 <dl className="grid grid-cols-2 gap-4">
@@ -708,13 +858,26 @@ export function QuestionSession({
             </>
           )}
 
-          <div className="py-5">
+          <div className="space-y-2 py-5">
+            {showForward && forwardTarget && (
+              <button
+                type="button"
+                onClick={() => onForwardAction?.(forwardTarget.taskId)}
+                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 py-3 text-base font-semibold text-accent-foreground transition-colors hover:brightness-105"
+              >
+                {forwardTarget.label}
+              </button>
+            )}
             <button
               type="button"
               onClick={onExit}
-              className="flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 py-3 text-base font-semibold text-accent-foreground transition-colors hover:brightness-105"
+              className={
+                showForward
+                  ? 'flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold text-secondary transition-colors hover:text-foreground'
+                  : 'flex min-h-12 w-full items-center justify-center rounded-xl bg-accent px-4 py-3 text-base font-semibold text-accent-foreground transition-colors hover:brightness-105'
+              }
             >
-              Done
+              {payoff?.goalMet ? 'Done for today' : 'Done'}
             </button>
           </div>
         </div>
@@ -735,7 +898,8 @@ export function QuestionSession({
   const siblingIsAlreadyNext =
     Boolean(sibling) && queue[currentIndex + 1]?.id === sibling?.id;
   const showTwinOffer = Boolean(
-    sibling &&
+    !isLessonCheck &&
+      sibling &&
       flipPair &&
       !completedQuestionIds.has(sibling.id) &&
       !siblingIsAlreadyNext,
@@ -1269,7 +1433,11 @@ export function QuestionSession({
             {!saveError && (
               <div className="flex min-h-11 flex-wrap items-center gap-1 pt-2 text-xs text-muted-foreground">
                 {!evaluation.isCorrect ? (
-                  <span>Scheduled for next session</span>
+                  <span>
+                    {isLessonCheck
+                      ? `Lesson ${question.taskId} comes back next session`
+                      : 'Scheduled for next session'}
+                  </span>
                 ) : markedGuessed ? (
                   <>
                     <span>Back next session (counted as guessed) ·</span>
@@ -1284,7 +1452,11 @@ export function QuestionSession({
                   </>
                 ) : (
                   <>
-                    <span>Back in {goodIntervalLabel} ·</span>
+                    <span>
+                      {isLessonCheck
+                        ? 'Counts toward your lesson check ·'
+                        : `Back in ${goodIntervalLabel} ·`}
+                    </span>
                     <button
                       type="button"
                       disabled={isSaving}

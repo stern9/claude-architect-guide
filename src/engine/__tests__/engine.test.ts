@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ALL_QUESTIONS, BASE_PRACTICE_QUESTIONS, SEALED_QUESTIONS, getQuestionById } from '../../data';
+import {
+  ALL_TASK_BRIEFS, BASE_PRACTICE_QUESTIONS, SEALED_QUESTIONS, getQuestionById,
+} from '../../data';
 import { MOCK_SCENARIO_DRAWS, SLOT_MANIFEST } from '../../data/slot-manifest';
 import {
   CONTENT_PACK_VERSION,
@@ -13,25 +15,37 @@ import {
   type ExamDraft,
   type ExamResult,
   type QuestionItem,
+  type TaskFsrsState,
 } from '../../types/content';
 import {
   buildColdCheckpoint,
+  buildDueReviewQueue,
   buildExamSimulation,
+  buildLessonCheck,
   buildScenarioSprint,
   buildSmartQueue,
   buildTrapDrill,
   clearAllProgress,
+  computeDueReviewTasks,
+  computeNextAppointment,
   computeReadiness,
+  computeSessionPayoff,
+  computeTodayMomentum,
+  computeTopicMastery,
+  discardExamDraft,
   evaluateAnswer,
   exportProgressBackup,
   exportProgressJson,
   finalizeExamSession,
   formatBackupImportError,
+  getEarlierMissedTaskIds,
+  getLocalDateKey,
   importProgressBackup,
   importProgressJson,
   isStorageVolatile,
   isTaskDue,
   loadAllProgress,
+  markBriefCompleted,
   practicePool,
   requestPersistentStorage,
   saveAttempt,
@@ -39,11 +53,13 @@ import {
   saveTaskFsrs,
   scheduleTaskReview,
   scoreExamDraft,
+  selectTodayHero,
   suggestRating,
   toggleBriefCompleted,
   toggleLabCompleted,
   toggleLabStep,
   toggleQuestionFlagged,
+  type TodayHeroInput,
 } from '../index';
 
 const now = new Date('2026-11-29T12:00:00Z');
@@ -340,18 +356,74 @@ describe('study queues', () => {
     expect(locked.some(({ pool }) => pool === 'sealed')).toBe(false);
     expect(released.filter(({ pool }) => pool === 'sealed')).toEqual(SEALED_QUESTIONS);
 
-    // Use a manifest fixture even while checkpoint authoring is in progress.
-    const sealed = slotQuestions.find(({ pool }) => pool === 'sealed')!;
-    released.push(sealed);
-    const raw = [...ALL_QUESTIONS, sealed];
+    // Fall back to a manifest fixture if checkpoint authoring is still in progress.
+    const sealed = SEALED_QUESTIONS[0] ?? slotQuestions.find(({ pool }) => pool === 'sealed')!;
+    if (!released.includes(sealed)) released.push(sealed);
+    const raw = [...released];
     expect(buildScenarioSprint(raw, [sealed.scenarioId], raw.length)).not.toContain(sealed);
     expect(buildTrapDrill(raw, sealed.primaryTrap, raw.length)).not.toContain(sealed);
     expect(buildSmartQueue(raw, {}, [], raw.length)).not.toContain(sealed);
+    expect(buildLessonCheck([sealed], sealed.taskId, [])).toEqual([]);
+    const due = { ...scheduleTaskReview(undefined, sealed.taskId, 'again', yesterday), due: now.toISOString() };
+    expect(buildDueReviewQueue([sealed], { [sealed.taskId]: due }, [], 5, now)).toEqual([]);
     const draw = [...MOCK_SCENARIO_DRAWS.find((draw) => draw.includes(sealed.scenarioId))!];
     expect(buildExamSimulation([sealed], { drawnScenarios: draw }).questions).toEqual([]);
     expect(buildScenarioSprint(released, [sealed.scenarioId], released.length)).toContain(sealed);
     expect(buildTrapDrill(released, sealed.primaryTrap, released.length)).toContain(sealed);
     expect(buildSmartQueue(released, {}, [], released.length)).toContain(sealed);
+    expect(buildLessonCheck(released, sealed.taskId, [], released.length)).toContain(sealed);
+    const seenAlternatives = released.filter((item) => item.taskId === sealed.taskId && item.id !== sealed.id)
+      .map((item) => attempt(item.id, item));
+    expect(buildDueReviewQueue(released, { [sealed.taskId]: due }, seenAlternatives, 5, now)).toEqual([sealed]);
+  });
+
+  it('offers non-flipped checks from distinct families across all 30 lessons', () => {
+    const pool = practicePool({});
+    expect(ALL_TASK_BRIEFS.map(({ id }) => id).sort()).toEqual(taskIds);
+    for (const taskId of taskIds) {
+      const check = buildLessonCheck(pool, taskId, [], 2, () => 0);
+      expect(check.length, taskId).toBeGreaterThan(0);
+      expect(check.length, taskId).toBeLessThanOrEqual(2);
+      expect(check.every((item) => item.taskId === taskId && item.variant !== 'flipped'), taskId).toBe(true);
+      expect(new Set(check.map(getQuestionFamilyId)).size, taskId).toBe(check.length);
+    }
+  });
+
+  it('ranks unseen and older checks before recent ones, using one stem per family', () => {
+    const recent = question('recent');
+    const older = question('older');
+    const first = question('first', { pairId: 'shared' });
+    const duplicate = question('second', { pairId: 'shared' });
+    const flipped = question('flipped', { variant: 'flipped' });
+    const pool = [recent, older, first, duplicate, flipped];
+    const attempts = [attempt('latest', recent, { timestamp: now.toISOString() }), attempt('earlier', older)];
+    expect(buildLessonCheck(pool, '1.1', attempts, undefined, () => 0)).toEqual([first, older]);
+    expect(buildLessonCheck(pool, '1.1', attempts, 5, () => 0)).toEqual([first, older, recent]);
+    expect(buildLessonCheck(pool, '1.2', attempts)).toEqual([]);
+  });
+
+  it('queues only due tasks after cooldown, preferring an alternative stem', () => {
+    const seed = scheduleTaskReview(undefined, '1.1', 'good', yesterday);
+    const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+    const due = (taskId: string, due: string, lastReview?: string): TaskFsrsState =>
+      ({ ...seed, taskId, due, lastReview });
+    const fsrs = {
+      '1.1': due('1.1', ago(0), ago(10)),
+      '1.2': due('1.2', ago(1), ago(2)),
+      '1.3': due('1.3', ago(5), ago(11)),
+      '1.4': due('1.4', tomorrow.toISOString(), ago(60)),
+      '1.6': due('1.6', ago(4)),
+    };
+    const recent = question('seen', { taskId: '1.3' });
+    const alternative = question('alternate', { taskId: '1.3' });
+    const pool = [...Object.keys(fsrs), '1.5'].filter((taskId) => taskId !== '1.3')
+      .map((taskId) => question(`stem-${taskId}`, { taskId })).concat(recent, alternative);
+    const attempts = [attempt('recent-miss', recent, { isCorrect: false, timestamp: ago(11) })];
+    expect(computeDueReviewTasks(fsrs, now)).toEqual(['1.3', '1.6', '1.1']);
+    const queue = buildDueReviewQueue(pool, fsrs, attempts, undefined, now, () => 0);
+    expect(queue.map(({ id }) => id)).toEqual(['alternate', 'stem-1.6', 'stem-1.1']);
+    expect(buildDueReviewQueue(pool, fsrs, attempts, 1, now)).toEqual([alternative]);
+    expect(buildDueReviewQueue(pool, {}, attempts, 5, now)).toEqual([]);
   });
 });
 
@@ -500,6 +572,23 @@ describe('readiness', () => {
       .toMatchObject({ readinessTier: 'building', last50FirstExposures: { count: 50, correct: 39 } });
   });
 
+  it('keeps lesson checks in coverage and leaves their question families out of cold readiness', () => {
+    const [first, ...remaining] = coldAttempts().slice(1);
+    const lesson: AttemptRecord = { ...first, mode: 'lesson', guessed: false };
+    const retry = { ...first, id: 'rehearsed', guessed: false, timestamp: now.toISOString() };
+    const summary = computeReadiness([retry, lesson, ...remaining], taskIds, [], [], [mockResult()]);
+    expect(summary).toMatchObject({
+      readinessTier: 'building',
+      coveredTasks: 30,
+      unseenAttemptCount: 49,
+      checklist: { allTasksAttempted: true, firstExposureTargetMet: false },
+      last50FirstExposures: { count: 49, correct: 40 },
+    });
+    const lessonOnly = computeReadiness([lesson]);
+    expect(lessonOnly.domainStats[lesson.domainId]).toMatchObject({ attemptCount: 1, unseenAttemptCount: 0 });
+    expect(lessonOnly.scenarioStats[lesson.scenarioId]).toMatchObject({ attemptCount: 1, unseenAttemptCount: 0 });
+  });
+
   it('requires the two latest timed passing mocks to be separated by at least three days for retained readiness', () => {
     const attempts = coldAttempts().slice(0, 30);
     const recent = mockResult();
@@ -558,6 +647,199 @@ describe('readiness', () => {
   });
 });
 
+describe('study path', () => {
+  const pool = practicePool({});
+  const allBriefs = ALL_TASK_BRIEFS;
+  const covered = taskIds.map((taskId) => attempt(taskId, question(`topic-${taskId}`, { taskId })));
+
+  function heroInput(attempts: AttemptRecord[] = [], examResults: ExamResult[] = []): TodayHeroInput {
+    return {
+      attempts, completedBriefIds: [], examDraft: null, examResults, checkpointReleased: false,
+      canStartCheckpoint: true, readiness: computeReadiness(attempts, taskIds, [], [], examResults),
+      momentum: computeTodayMomentum(attempts, now), dueTasks: [], allBriefs, pool, now,
+    };
+  }
+
+  it('counts only answered questions and distinct active days in the local seven-day window', () => {
+    const localNow = new Date(2026, 2, 10, 12);
+    const answered = Array.from({ length: 5 }, (_, index) =>
+      attempt(String(index), undefined, { timestamp: new Date(2026, 2, 10, index).toISOString() }));
+    const localAttempt = (id: string, date: Date, selectedOptionIds = ['A']) =>
+      attempt(id, undefined, { timestamp: date.toISOString(), selectedOptionIds });
+    const history = [
+      localAttempt('timed-out', localNow, []),
+      localAttempt('blank-day', new Date(2026, 2, 9), []),
+      localAttempt('first-day', new Date(2026, 2, 4)),
+      localAttempt('old', new Date(2026, 2, 3, 23, 59, 59)),
+      localAttempt('future', new Date(2026, 2, 11)),
+    ];
+    expect(getLocalDateKey(new Date(2026, 2, 10, 23, 59))).toBe('2026-03-10');
+    expect(computeTodayMomentum([...history, ...answered.slice(0, 4)], localNow)).toEqual({
+      todayAnswered: 4, dailyGoal: 5, goalMet: false, activeDaysLast7: 2,
+    });
+    expect(computeTodayMomentum([...history, ...answered], localNow)).toEqual({
+      todayAnswered: 5, dailyGoal: 5, goalMet: true, activeDaysLast7: 2,
+    });
+  });
+
+  it('buckets later reviews by local day and caps the estimate for the earliest day', () => {
+    const localNow = new Date(2026, 2, 10, 12);
+    const seed = scheduleTaskReview(undefined, '1.1', 'good', localNow);
+    const state = (due: Date) => ({ ...seed, due: due.toISOString() });
+    const today = {
+      '1.1': state(localNow),
+      '1.2': state(new Date(2026, 2, 10, 23, 59)),
+    };
+    expect(computeNextAppointment(today, localNow)).toEqual({
+      dueLaterTodayCount: 1, nextDayLabel: null, nextDayCount: 0, estimatedMinutes: 1,
+    });
+    const thursday = Object.fromEntries(taskIds.slice(2, 13).map((taskId) =>
+      [taskId, { ...state(new Date(2026, 2, 12, 16)), taskId }]));
+    expect(computeNextAppointment({ ...today, ...thursday }, localNow)).toEqual({
+      dueLaterTodayCount: 1, nextDayLabel: 'Thursday', nextDayCount: 11, estimatedMinutes: 10,
+    });
+    expect(computeNextAppointment({
+      ...today, ...thursday, '5.6': state(new Date(2026, 2, 11)),
+    }, localNow)).toEqual({
+      dueLaterTodayCount: 1, nextDayLabel: 'tomorrow', nextDayCount: 1, estimatedMinutes: 1,
+    });
+  });
+
+  it('puts a draft first and offers Lesson 1.1 with a diagnostic on day one', () => {
+    const input = { ...heroInput(), dueTasks: ['1.2'], allBriefs: [...allBriefs].reverse() };
+    expect(selectTodayHero({ ...input, examDraft: draft })).toMatchObject({
+      kind: 'resume-exam', primary: { kind: 'resume-exam', mode: 'checkpoint' }, secondary: null,
+    });
+    expect(selectTodayHero(input)).toMatchObject({
+      kind: 'day-1', primary: { kind: 'next-lesson', taskId: '1.1', lessonCheckCount: 2 },
+      secondary: { kind: 'diagnostic', questionCount: 5 },
+    });
+  });
+
+  it('makes a met goal quiet and serves capped due reviews before lessons', () => {
+    const input = { ...heroInput(covered.slice(0, 1)), dueTasks: taskIds.slice(0, 7), completedBriefIds: ['1.1'] };
+    const momentum = { ...input.momentum, goalMet: true, todayAnswered: 5 };
+    expect(selectTodayHero({ ...input, momentum })).toMatchObject({
+      kind: 'goal-met', title: 'Done for today ✓', primary: null,
+      secondary: { kind: 'due-reviews', label: 'Review 7 due topics', questionCount: 5 },
+    });
+    expect(selectTodayHero({ ...input, momentum, dueTasks: [] }).secondary).toMatchObject({
+      kind: 'next-lesson', taskId: '1.2',
+    });
+    expect(selectTodayHero({ ...input, momentum, dueTasks: [], completedBriefIds: taskIds }).secondary)
+      .toMatchObject({ kind: 'daily-practice', label: 'Practice 5 more' });
+    expect(selectTodayHero(input)).toMatchObject({
+      kind: 'due-reviews', primary: { taskIds: taskIds.slice(0, 5), questionCount: 5 },
+      secondary: { kind: 'next-lesson', taskId: '1.2' },
+    });
+  });
+
+  it('uses the real check size and offers uncovered topics once every brief is read', () => {
+    const input = heroInput(covered.slice(0, 28));
+    const onlyStem = question('single-check', { taskId: '3.4' });
+    expect(selectTodayHero({
+      ...input, completedBriefIds: taskIds.filter((id) => id !== '3.4'),
+      pool: [onlyStem, { ...onlyStem, id: 'twist', variant: 'flipped' }],
+    })).toMatchObject({
+      kind: 'next-lesson', primary: { taskId: '3.4', lessonCheckCount: 1 },
+    });
+    expect(selectTodayHero({ ...input, completedBriefIds: taskIds })).toMatchObject({
+      kind: 'uncovered-topics', primary: { taskIds: ['5.5', '5.6'], questionCount: 2 },
+    });
+  });
+
+  it('promotes simulations when coverage is complete and the three-day cooldown has passed', () => {
+    const failedMock = mockResult({ correctCount: 50 });
+    const older = { ...failedMock, completedAt: new Date(now.getTime() - threeDaysMs).toISOString() };
+    expect(selectTodayHero(heroInput(covered))).toMatchObject({
+      kind: 'simulation', primary: { questionCount: 60, durationMinutes: 120 }, secondary: null,
+    });
+    expect(selectTodayHero(heroInput(covered, [older])).kind).toBe('simulation');
+    expect(selectTodayHero(heroInput(covered, [failedMock]))).toMatchObject({
+      kind: 'daily-practice', primary: { questionCount: 5 }, secondary: { kind: 'simulation' },
+    });
+  });
+
+  it('offers the checkpoint only while eligible and falls back to daily practice afterward', () => {
+    const input = heroInput(covered, [mockResult()]);
+    expect(selectTodayHero(input)).toMatchObject({
+      kind: 'checkpoint', primary: { questionCount: 30, durationMinutes: 60 },
+    });
+    const completed = heroInput(covered, [mockResult(), { ...result, totalQuestions: 30 }]);
+    for (const blocked of [completed, { ...input, checkpointReleased: true }, { ...input, canStartCheckpoint: false }]) {
+      expect(selectTodayHero(blocked)).toMatchObject({ kind: 'daily-practice', secondary: null });
+    }
+  });
+
+  it('requires enough stability and reviews and a future due date to mark a task retained', () => {
+    const canonical = getQuestionById('q-4-5-batch-flipped')!;
+    const briefIds = ['1.1', '1.2', '1.3', '4.5', '5.1', '5.2'];
+    const briefs = allBriefs.filter(({ id }) => briefIds.includes(id));
+    const seed = {
+      ...scheduleTaskReview(undefined, '1.1', 'good', yesterday),
+      stability: 7, reps: 2, due: tomorrow.toISOString(),
+    };
+    const summary = computeTopicMastery(briefs, ['1.2', '5.1'], [
+      attempt('reclassified', canonical, { taskId: '1.1' }),
+      attempt('legacy-question', question('removed-question', { taskId: '5.2' })),
+    ], {
+      '1.2': { ...seed, taskId: '1.2', stability: 6.99 },
+      '1.3': { ...seed, taskId: '1.3', reps: 1 },
+      '4.5': { ...seed, taskId: '4.5', due: now.toISOString() },
+      '5.1': { ...seed, taskId: '5.1' },
+    }, now);
+    expect(summary.counts).toEqual({ unread: 2, read: 1, practiced: 2, retained: 1 });
+    expect(Object.fromEntries(summary.domains.flatMap(({ tasks }) => tasks.map(({ taskId, state }) => [taskId, state]))))
+      .toEqual({ '1.1': 'unread', '1.2': 'read', '1.3': 'unread', '4.5': 'practiced', '5.1': 'retained', '5.2': 'practiced' });
+  });
+
+  it('finds task-based retention proof only after an earlier-day miss and unguessed practice', () => {
+    const localNow = new Date(2026, 2, 10, 12);
+    const known = getQuestionById('q-4-5-batch-flipped')!;
+    const oldMiss = attempt('before-midnight', known, {
+      taskId: '4.3', isCorrect: false, timestamp: new Date(2026, 2, 9, 23, 59).toISOString(),
+    });
+    const anotherMiss = attempt('old-miss', question('legacy', { taskId: '5.1' }), {
+      isCorrect: false, timestamp: oldMiss.timestamp,
+    });
+    const sameDayMiss = {
+      ...anotherMiss, taskId: '1.1', timestamp: new Date(2026, 2, 10).toISOString(),
+    };
+    const earlierMissedTaskIds = getEarlierMissedTaskIds([oldMiss, anotherMiss, sameDayMiss], localNow);
+    expect(earlierMissedTaskIds).toEqual(new Set(['4.5', '5.1']));
+    const quickMiss = scheduleTaskReview(undefined, '5.1', 'again', localNow);
+    const previousReview = scheduleTaskReview(undefined, '5.2', 'easy', new Date(2026, 2, 2));
+    const relearning = scheduleTaskReview(previousReview, '5.2', 'again', localNow);
+    const input = {
+      sessionMode: 'daily' as const,
+      sessionResults: [
+        { question: { taskId: '4.5' }, isCorrect: true, guessed: true },
+        { question: { taskId: '5.1' }, isCorrect: true, guessed: false },
+        { question: { taskId: '4.5' }, isCorrect: true },
+        { question: { taskId: '5.2' }, isCorrect: false },
+      ],
+      preSnapshot: { coveredTasks: 9, earlierMissedTaskIds, todayAnsweredBefore: 1 },
+      postCoveredTasks: 11, nextUnreadBrief: { id: '5.3', title: 'Next lesson' },
+      fsrsByTask: {
+        '5.1': quickMiss, '5.2': relearning,
+        '5.3': { ...previousReview, taskId: '5.3', due: new Date(2026, 2, 11).toISOString() },
+      },
+      now: localNow,
+    };
+    expect(computeSessionPayoff(input)).toEqual({
+      coveredBefore: 9, coveredAfter: 11, todayAnswered: 5, goalMet: true, retentionProofTaskId: '5.1',
+      nextAppointment: { dueLaterTodayCount: 2, nextDayLabel: 'tomorrow', nextDayCount: 1, estimatedMinutes: 1 },
+      missedBriefId: '5.2', forwardAction: 'review-lesson',
+    });
+    expect(computeSessionPayoff({ ...input, sessionMode: 'lesson' }).retentionProofTaskId).toBeNull();
+    const guessedOnly = { ...input, sessionResults: input.sessionResults.slice(0, 1) };
+    expect(computeSessionPayoff(guessedOnly)).toMatchObject({
+      retentionProofTaskId: null, missedBriefId: null, forwardAction: 'next-lesson', goalMet: false,
+    });
+    expect(computeSessionPayoff({ ...guessedOnly, nextUnreadBrief: null }).forwardAction).toBe('none');
+  });
+});
+
 describe('offline progress', () => {
   beforeEach(clearAllProgress);
   afterEach(async () => {
@@ -591,6 +873,45 @@ describe('offline progress', () => {
       attempts: [], fsrsByTask: {}, completedBriefIds: [], completedLabIds: [], flaggedQuestionIds: [], completedLabSteps: {},
       ...emptyExamProgress,
     });
+  });
+
+  it.each(['IndexedDB', 'memory'])('marks a brief read idempotently in %s', async (backend) => {
+    if (backend === 'memory') vi.stubGlobal('indexedDB', undefined);
+    const updates = await Promise.all([
+      markBriefCompleted('1.1'), markBriefCompleted('1.1'), markBriefCompleted('1.2'),
+    ]);
+    expect(updates).toEqual([['1.1'], ['1.1'], ['1.1', '1.2']]);
+    updates[2].push('1.3');
+    expect((await loadAllProgress()).completedBriefIds).toEqual(['1.1', '1.2']);
+  });
+
+  it.each(['IndexedDB', 'memory'])('atomically clears the draft and releases the checkpoint in %s', async (backend) => {
+    if (backend === 'memory') vi.stubGlobal('indexedDB', undefined);
+    await saveExamDraft({ ...draft, mode: 'mock' });
+    expect(await discardExamDraft()).toMatchObject({ examDraft: null, checkpointReleased: false });
+    await saveExamDraft(draft);
+    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction');
+    try {
+      expect(await discardExamDraft({ releaseCheckpoint: true })).toMatchObject({
+        examDraft: null, checkpointReleased: true, attempts: [], examResults: [],
+      });
+      expect(transactions.mock.calls).toEqual(backend === 'memory'
+        ? [] : [[['attempts', 'fsrs', 'meta'], 'readwrite']]);
+    } finally {
+      transactions.mockRestore();
+    }
+    expect((await loadAllProgress()).checkpointReleased).toBe(true);
+    expect((await discardExamDraft()).checkpointReleased).toBe(true);
+  });
+
+  it('round-trips lesson attempts as v2 progress', async () => {
+    const lesson = attempt('lesson-check', undefined, { mode: 'lesson' });
+    await saveAttempt(lesson);
+    const json = exportProgressJson(await loadAllProgress());
+    expect(ProgressBackupSchema.parse(JSON.parse(json))).toMatchObject({ schemaVersion: 2, attempts: [lesson] });
+    await clearAllProgress();
+    expect(await importProgressJson(json)).toEqual({ importedAttempts: 1, mergedTasks: 0 });
+    expect((await loadAllProgress()).attempts).toEqual([lesson]);
   });
 
   it('toggles lab steps independently, including concurrent writes', async () => {

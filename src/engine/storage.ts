@@ -136,6 +136,31 @@ export async function saveExamDraft(draft: ExamDraft | null): Promise<void> {
   else memory.examDraft = structuredClone(draft);
 }
 
+export async function discardExamDraft(
+  { releaseCheckpoint = false }: { releaseCheckpoint?: boolean } = {},
+): Promise<StoredProgress> {
+  const db = await getDatabase();
+  if (!db) {
+    memory = {
+      ...memory,
+      examDraft: null,
+      checkpointReleased: memory.checkpointReleased || releaseCheckpoint,
+    };
+    return structuredClone(memory);
+  }
+
+  const transaction = db.transaction(stores, 'readwrite');
+  const meta = transaction.objectStore('meta');
+  // Queue the snapshot after both writes so the caller sees the committed state.
+  const [, , progress] = await Promise.all([
+    meta.put(null, 'examDraft'),
+    releaseCheckpoint ? meta.put(true, 'checkpointReleased') : undefined,
+    readProgress(transaction),
+    transaction.done,
+  ]);
+  return progress;
+}
+
 interface FinalizeExamInput {
   attempts: readonly AttemptRecord[];
   fsrsUpdates: readonly TaskFsrsState[];
@@ -238,6 +263,27 @@ async function toggleMeta(key: ToggleIdKey, id: string): Promise<boolean> {
 
 export function toggleBriefCompleted(id: string): Promise<boolean> {
   return toggleMeta('completedBriefIds', id);
+}
+
+export async function markBriefCompleted(taskId: string): Promise<string[]> {
+  const db = await getDatabase();
+  if (!db) {
+    if (!memory.completedBriefIds.includes(taskId)) memory.completedBriefIds.push(taskId);
+    return [...memory.completedBriefIds];
+  }
+
+  const transaction = db.transaction('meta', 'readwrite');
+  const update = async () => {
+    const current = await transaction.store.get('completedBriefIds');
+    const ids = Array.isArray(current) ? current as string[] : [];
+    if (!ids.includes(taskId)) {
+      ids.push(taskId);
+      await transaction.store.put(ids, 'completedBriefIds');
+    }
+    return ids;
+  };
+  const [ids] = await Promise.all([update(), transaction.done]);
+  return ids;
 }
 
 export function toggleLabCompleted(id: string): Promise<boolean> {

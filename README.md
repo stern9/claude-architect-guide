@@ -60,7 +60,7 @@ Full chronicle: [`docs/BUILD_STORY.md`](docs/BUILD_STORY.md) · Coverage audit: 
 ```bash
 npm install
 npm run dev -- --host   # local LAN preview (HTTP: no offline SW cache)
-npm run check           # typecheck + 40 Vitest tests + content/copy/UI gates
+npm run check           # typecheck + 58 Vitest tests + content/copy/UI gates
 npm run build           # production static PWA in dist/
 ```
 

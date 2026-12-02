@@ -6,6 +6,7 @@ import {
   type TaskFsrsState, type TrapCategory,
 } from '../types/content';
 import { isTaskDue } from './fsrs';
+import { computeDueReviewTasks } from './studyPath';
 
 const RECENT_MISS_MS = 7 * 24 * 60 * 60 * 1000;
 const QUESTIONS_PER_SCENARIO = 15;
@@ -40,6 +41,47 @@ function rankQuestions(
     .map((question) => ({ question, seenAt: latest.get(question.id) ?? -Infinity, tie: rng() }))
     .sort((a, b) => a.seenAt - b.seenAt || a.tie - b.tie || a.question.id.localeCompare(b.question.id))
     .map(({ question }) => question);
+}
+
+export function buildLessonCheck(
+  pool: QuestionItem[],
+  taskId: string,
+  attempts: AttemptRecord[],
+  limit = 2,
+  rng: () => number = Math.random,
+): QuestionItem[] {
+  const eligible = practiceCandidates(pool).filter((question) =>
+    question.taskId === taskId && question.variant !== 'flipped');
+  const ranked = rankQuestions(eligible, latestQuestionTimes(attempts), rng);
+  const families = new Set<string>();
+  return ranked.filter((question) => {
+    const family = getQuestionFamilyId(question);
+    if (families.has(family)) return false;
+    families.add(family);
+    return true;
+  }).slice(0, Math.max(0, limit));
+}
+
+export function buildDueReviewQueue(
+  pool: QuestionItem[],
+  fsrsByTask: Record<string, TaskFsrsState>,
+  attempts: AttemptRecord[],
+  limit = 5,
+  now = new Date(),
+  rng: () => number = Math.random,
+): QuestionItem[] {
+  const dueTasks = computeDueReviewTasks(fsrsByTask, now);
+  const due = new Set(dueTasks);
+  const candidates = practiceCandidates(pool).filter(({ taskId }) => due.has(taskId));
+  const ranked = rankQuestions(candidates, latestQuestionTimes(attempts), rng);
+  const firstByTask = new Map<string, QuestionItem>();
+  for (const question of ranked) {
+    if (!firstByTask.has(question.taskId)) firstByTask.set(question.taskId, question);
+  }
+  return dueTasks.flatMap((taskId) => {
+    const question = firstByTask.get(taskId);
+    return question ? [question] : [];
+  }).slice(0, Math.max(0, limit));
 }
 
 interface TaskReview {

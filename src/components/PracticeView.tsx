@@ -43,7 +43,7 @@ interface PracticeViewProps {
   checkpointSummary: CheckpointSummary;
   canStartCheckpoint: boolean;
   onResumeExam: () => void;
-  onDiscardExamDraft: () => void;
+  onDiscardExamDraft: (releaseCheckpoint?: boolean) => void;
   onStartSmartQueue: () => void;
   onLaunchFlipPair: (pair: FlipPair) => void;
   onStartScenarioSprint: (scenarioIds: ScenarioId[]) => void;
@@ -570,126 +570,28 @@ export function PracticeView({
                 if (dialog && !dialog.open) {
                   dialog.showModal();
                 } else {
-                  onDiscardExamDraft();
+                  onDiscardExamDraft(examDraft.mode === 'checkpoint');
                 }
               }}
               className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border-subtle bg-canvas px-3.5 py-2.5 text-xs font-semibold text-secondary transition-colors hover:border-border-strong hover:text-foreground"
             >
               <Trash2 aria-hidden="true" className="h-4 w-4" />
-              <span>Discard draft</span>
+              <span>
+                {examDraft.mode === 'checkpoint' ? 'End checkpoint' : 'Discard draft'}
+              </span>
             </button>
           </div>
         </section>
       )}
 
-      {/* Timed Exam Modes: Exam Simulation & Cold Checkpoint */}
-      <section aria-label="Timed exam modes" className="space-y-2.5">
-        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">
-              {UI_COPY.activities.examSimulation.title}
-            </h2>
-            <span className="font-mono text-xs text-muted-foreground">
-              60 questions · 120 min · 4 scenarios
-            </span>
-          </div>
-          <p className="mt-1 text-sm leading-snug text-secondary">
-            {UI_COPY.activities.examSimulation.guidance}
-          </p>
-          <button
-            type="button"
-            disabled={simulationBlockedByDraft}
-            onClick={
-              examDraft?.mode === 'mock' ? onResumeExam : onStartExamSimulation
-            }
-            className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
-          >
-            <span>
-              {examDraft?.mode === 'mock'
-                ? 'Resume Exam Simulation'
-                : simulationBlockedByDraft
-                  ? 'Finish or discard Cold Checkpoint above first'
-                  : 'Start Exam Simulation'}
-            </span>
-            {!simulationBlockedByDraft && (
-              <ArrowRight aria-hidden="true" className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-
-        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">
-              {UI_COPY.activities.coldCheckpoint.title}
-            </h2>
-            <span className="font-mono text-xs text-muted-foreground">
-              30 unseen questions · 60 min · one-time cold check
-            </span>
-          </div>
-
-          {isCheckpointDone ? (
-            <div className="mt-2 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <CheckCircle2
-                  aria-hidden="true"
-                  className="h-4 w-4 shrink-0 text-success"
-                />
-                {checkpointSummary.completed ? (
-                  <>
-                    <span className="font-mono font-bold text-foreground">
-                      {checkpointSummary.correct}/{checkpointSummary.total}
-                    </span>
-                    <span
-                      className={`font-semibold ${checkpointBandMeta.textClass}`}
-                    >
-                      · {checkpointBandMeta.label}
-                    </span>
-                  </>
-                ) : (
-                  <span className="font-semibold text-foreground">
-                    Checkpoint released
-                  </span>
-                )}
-              </div>
-              <p className="text-xs leading-relaxed text-secondary">
-                Completed — its 30 sealed questions are now unlocked in your
-                practice pool and scenario drills.
-              </p>
-            </div>
-          ) : (
-            <>
-              <p className="mt-1 text-sm leading-snug text-secondary">
-                {UI_COPY.activities.coldCheckpoint.guidance}
-              </p>
-              <button
-                type="button"
-                disabled={checkpointBlockedByDraft || !canStartCheckpoint}
-                onClick={
-                  examDraft?.mode === 'checkpoint'
-                    ? onResumeExam
-                    : onStartColdCheckpoint
-                }
-                className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
-              >
-                <span>
-                  {examDraft?.mode === 'checkpoint'
-                    ? 'Resume Cold Checkpoint'
-                    : checkpointBlockedByDraft
-                      ? 'Finish or discard Exam Simulation above first'
-                      : !canStartCheckpoint
-                        ? 'Cold Checkpoint unavailable'
-                        : 'Start Cold Checkpoint'}
-                </span>
-                {!checkpointBlockedByDraft && canStartCheckpoint && (
-                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
-                )}
-              </button>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* Practice Drills List */}
+      {/* Bite-sized Drills First */}
+      <section aria-labelledby="practice-drills-heading" className="space-y-2">
+      <h2
+        id="practice-drills-heading"
+        className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+      >
+        Quick drills
+      </h2>
       <div className="divide-y divide-border-subtle border-y border-border-subtle">
         {/* 1. Start today's practice */}
         <button
@@ -781,6 +683,126 @@ export function PracticeView({
           />
         </button>
       </div>
+      </section>
+
+      {/* Full Exams Last: Exam Simulation & Cold Checkpoint */}
+      <section aria-labelledby="practice-exams-heading" className="space-y-2.5">
+        <h2
+          id="practice-exams-heading"
+          className="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+        >
+          Full exams
+        </h2>
+        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold text-foreground">
+              {UI_COPY.activities.examSimulation.title}
+            </h3>
+            <span className="font-mono text-xs text-muted-foreground">
+              60 questions · 120 min · 4 scenarios
+            </span>
+          </div>
+          <p className="mt-1 text-sm leading-snug text-secondary">
+            {UI_COPY.activities.examSimulation.guidance}
+          </p>
+          <button
+            type="button"
+            disabled={simulationBlockedByDraft}
+            onClick={
+              examDraft?.mode === 'mock' ? onResumeExam : onStartExamSimulation
+            }
+            className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+          >
+            <span>
+              {examDraft?.mode === 'mock'
+                ? 'Resume Exam Simulation'
+                : simulationBlockedByDraft
+                  ? 'Finish or end the Cold Checkpoint above first'
+                  : 'Start Exam Simulation'}
+            </span>
+            {!simulationBlockedByDraft && (
+              <ArrowRight aria-hidden="true" className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+
+        <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-base font-semibold text-foreground">
+              {UI_COPY.activities.coldCheckpoint.title}
+            </h3>
+            {!isCheckpointDone && (
+              <span className="text-xs font-semibold text-accent">
+                One time · save for last
+              </span>
+            )}
+          </div>
+
+          {isCheckpointDone ? (
+            <div className="mt-2 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="h-4 w-4 shrink-0 text-success"
+                />
+                {checkpointSummary.completed ? (
+                  <>
+                    <span className="font-mono font-bold text-foreground">
+                      {checkpointSummary.correct}/{checkpointSummary.total}
+                    </span>
+                    <span
+                      className={`font-semibold ${checkpointBandMeta.textClass}`}
+                    >
+                      · {checkpointBandMeta.label}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-foreground">
+                    Cold Checkpoint finished
+                  </span>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-secondary">
+                Its 30 questions are now unlocked in your practice pool and
+                scenario drills.
+              </p>
+            </div>
+          ) : (
+            <>
+              <p className="mt-1 text-sm leading-snug text-secondary">
+                {UI_COPY.activities.coldCheckpoint.guidance}
+              </p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
+                30 unseen questions · 60 min
+              </p>
+              <button
+                type="button"
+                disabled={checkpointBlockedByDraft || !canStartCheckpoint}
+                onClick={
+                  examDraft?.mode === 'checkpoint'
+                    ? onResumeExam
+                    : onStartColdCheckpoint
+                }
+                className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+              >
+                <span>
+                  {examDraft?.mode === 'checkpoint'
+                    ? 'Resume Cold Checkpoint'
+                    : checkpointBlockedByDraft
+                      ? 'Finish or discard Exam Simulation above first'
+                      : !canStartCheckpoint
+                        ? 'Cold Checkpoint unavailable'
+                        : 'Start Cold Checkpoint'}
+                </span>
+                {!checkpointBlockedByDraft && canStartCheckpoint && (
+                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                )}
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+
 
       {/* Native Confirm Dialog for Discarding an Active Exam Draft */}
       <dialog
@@ -795,14 +817,14 @@ export function PracticeView({
           id={discardDialogTitleId}
           className="text-lg font-bold text-foreground"
         >
-          Discard active exam draft?
+          {examDraft?.mode === 'checkpoint'
+            ? 'End the Cold Checkpoint?'
+            : 'Discard active exam draft?'}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-secondary">
-          Your unfinished answers in this{' '}
           {examDraft?.mode === 'checkpoint'
-            ? 'Cold Checkpoint'
-            : 'Exam Simulation'}{' '}
-          will be permanently discarded without scoring.
+            ? 'This uses your one cold attempt. The 30 questions move into practice unscored.'
+            : 'Your unfinished answers in this Exam Simulation will be permanently discarded without scoring.'}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button
@@ -817,11 +839,13 @@ export function PracticeView({
             type="button"
             onClick={() => {
               discardDialogRef.current?.close();
-              onDiscardExamDraft();
+              onDiscardExamDraft(examDraft?.mode === 'checkpoint');
             }}
             className="min-h-11 rounded-xl bg-danger px-3 py-2 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
           >
-            Discard
+            {examDraft?.mode === 'checkpoint'
+              ? "End checkpoint (can't retake)"
+              : 'Discard'}
           </button>
         </div>
       </dialog>

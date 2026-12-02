@@ -28,6 +28,8 @@ interface TaskBriefSheetProps {
   onClose: () => void;
   onSelectTask?: (brief: TaskBrief) => void;
   onLaunchFlipPair?: (pair: FlipPair) => void;
+  lessonCheckCount?: number;
+  onStartLessonCheck?: (taskId: string) => void;
 }
 
 export function TaskBriefSheet({
@@ -39,7 +41,11 @@ export function TaskBriefSheet({
   onClose,
   onSelectTask,
   onLaunchFlipPair,
+  lessonCheckCount,
+  onStartLessonCheck,
 }: TaskBriefSheetProps) {
+  const checkCount = lessonCheckCount ?? 0;
+  const showLessonCheck = !isOverlay && Boolean(onStartLessonCheck) && checkCount > 0;
   const codeCaptionId = useId();
   const domain = getDomainMeta(brief.domainId);
   const relatedDriftCards = getDriftCardsForTask(brief.id);
@@ -306,6 +312,34 @@ export function TaskBriefSheet({
         {/* Non-overlay Footer Actions */}
         {!isOverlay && (
           <footer className="space-y-3 py-5">
+            {showLessonCheck && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => onStartLessonCheck?.(brief.id)}
+                  className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-base font-semibold text-accent-foreground transition-colors hover:brightness-105"
+                >
+                  <span>
+                    Check yourself · {checkCount}{' '}
+                    {checkCount === 1 ? 'question' : 'questions'}
+                  </span>
+                  <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleCompleted(brief.id)}
+                  aria-pressed={isCompleted}
+                  className={`flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
+                    isCompleted
+                      ? 'text-success'
+                      : 'text-secondary hover:text-foreground'
+                  }`}
+                >
+                  {isCompleted ? 'Read ✓' : 'Mark read'}
+                </button>
+              </div>
+            )}
+
             {matchingFlipPair && onLaunchFlipPair && (
               <button
                 type="button"

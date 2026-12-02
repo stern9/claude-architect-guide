@@ -9,7 +9,7 @@ export const UI_COPY = {
     today: {
       label: 'Today',
       heading: 'CCAR-F Study Guide',
-      guidance: 'Start here with five tailored questions in about five minutes.',
+      guidance: 'Read one short lesson, check yourself with two questions, and let reviews return on time.',
     },
     learn: {
       label: 'Learn',
@@ -24,13 +24,13 @@ export const UI_COPY = {
     practice: {
       label: 'Practice',
       heading: 'Choose How to Practice',
-      guidance: 'Run quick sets, paired twists, scenario sprints, simulations, or the cold checkpoint.',
+      guidance: 'Start with short drills; save the full simulation and the one-time checkpoint for last.',
     },
   },
   activities: {
     dailyMix: {
       title: "Start today's practice",
-      guidance: 'Five tailored questions: due reviews first, then new topics weighted to the exam.',
+      guidance: 'Five quick questions with due reviews first, then a mix weighted like the real exam.',
     },
     flipPairs: {
       title: 'Original → Twist pairs',
@@ -75,20 +75,44 @@ export const UI_COPY = {
   },
   guideSteps: [
     {
+      stage: 1,
+      title: 'Cover 30 topics',
       tab: 'Learn',
-      summary: 'Read 2–3 short lessons a day across all 30 exam topics, and skim the 6 exam scenarios.',
+      summary: 'Read one short lesson, then answer 2 quick questions on it. Today always shows your next lesson.',
     },
     {
-      tab: 'Today',
-      summary: 'Tap Start for a 5-minute daily mix. Reviews reschedule automatically based on your answers.',
-    },
-    {
-      tab: 'Review',
-      summary: 'Check where the exam differs from newer Claude docs and drill the traps that catch you.',
-    },
-    {
+      stage: 2,
+      title: 'Exam Simulation',
       tab: 'Practice',
-      summary: 'Run Original → Twist pairs, scenario sprints, 60-question simulations, or the 30-question cold checkpoint.',
+      summary: 'Once every topic is covered, take 60 questions in 120 minutes. Aim for 51 or more correct.',
+    },
+    {
+      stage: 3,
+      title: 'Cold Checkpoint last',
+      tab: 'Practice',
+      summary: 'One time only: 30 unseen questions in 60 minutes. Save it for after a passing simulation.',
     },
   ],
 } as const;
+
+interface AppointmentLike {
+  dueLaterTodayCount: number;
+  nextDayLabel: string | null;
+  nextDayCount: number;
+  estimatedMinutes: number;
+}
+
+function reviews(count: number): string {
+  return `${count} ${count === 1 ? 'review' : 'reviews'}`;
+}
+
+/** Plain-English line for the next spaced-repetition appointment. */
+export function formatAppointment(appointment: AppointmentLike): string | null {
+  if (appointment.dueLaterTodayCount > 0) {
+    return `${reviews(appointment.dueLaterTodayCount)} due later today`;
+  }
+  if (appointment.nextDayLabel && appointment.nextDayCount > 0) {
+    return `${reviews(appointment.nextDayCount)} due ${appointment.nextDayLabel} (~${appointment.estimatedMinutes} min)`;
+  }
+  return null;
+}
