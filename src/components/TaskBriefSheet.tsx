@@ -17,6 +17,7 @@ import {
   getDriftCardsForTask,
 } from '../data';
 import { CitationList } from './CitationList';
+import { InlineCodeText } from './InlineCodeText';
 import { getDomainMeta } from './formatters';
 
 interface TaskBriefSheetProps {
@@ -126,7 +127,7 @@ export function TaskBriefSheet({
             Key rule
           </h2>
           <p className="mt-2 text-base leading-relaxed font-semibold text-foreground">
-            {brief.oneLineRule}
+            <InlineCodeText text={brief.oneLineRule} />
           </p>
         </section>
 
@@ -136,7 +137,7 @@ export function TaskBriefSheet({
             How it works
           </h2>
           <p className="text-base leading-relaxed text-secondary">
-            {brief.mentalModel}
+            <InlineCodeText text={brief.mentalModel} />
           </p>
 
           <ul className="space-y-2.5 pt-1 text-base leading-relaxed text-secondary">
@@ -145,7 +146,9 @@ export function TaskBriefSheet({
                 <span className="mt-1 font-mono text-xs font-bold text-accent">
                   {idx + 1}.
                 </span>
-                <span className="min-w-0 flex-1 break-words">{item}</span>
+                <span className="min-w-0 flex-1 break-words">
+                  <InlineCodeText text={item} />
+                </span>
               </li>
             ))}
           </ul>
@@ -178,7 +181,9 @@ export function TaskBriefSheet({
             </h2>
             <ul className="list-disc space-y-1.5 pl-5 text-base leading-relaxed text-secondary">
               {brief.deepDive.decisionChecklist.map((check, idx) => (
-                <li key={idx}>{check}</li>
+                <li key={idx}>
+                  <InlineCodeText text={check} />
+                </li>
               ))}
             </ul>
           </section>
@@ -198,13 +203,13 @@ export function TaskBriefSheet({
                     {trap.label}
                   </p>
                   <p className="text-base font-semibold text-foreground">
-                    &ldquo;{ap.temptingChoice}&rdquo;
+                    &ldquo;<InlineCodeText text={ap.temptingChoice} />&rdquo;
                   </p>
                   <p className="text-base leading-relaxed text-secondary">
                     <strong className="font-semibold text-foreground">
                       Why it fails:
                     </strong>{' '}
-                    {ap.whyItFails}
+                    <InlineCodeText text={ap.whyItFails} />
                   </p>
                 </li>
               );
@@ -224,7 +229,9 @@ export function TaskBriefSheet({
             </summary>
 
             <div className="mt-3 space-y-4 pb-1 text-base leading-relaxed text-secondary">
-              <p>{brief.deepDive.explanation}</p>
+              <p>
+                <InlineCodeText text={brief.deepDive.explanation} />
+              </p>
 
               <div className="space-y-2 border-t border-border-subtle pt-3">
                 <h3 className="text-base font-semibold text-foreground">
@@ -234,19 +241,19 @@ export function TaskBriefSheet({
                   <strong className="font-semibold text-foreground">
                     Scenario:
                   </strong>{' '}
-                  {brief.deepDive.workedExample.scenario}
+                  <InlineCodeText text={brief.deepDive.workedExample.scenario} />
                 </p>
                 <p>
                   <strong className="font-semibold text-accent">
                     Right call:
                   </strong>{' '}
-                  {brief.deepDive.workedExample.decision}
+                  <InlineCodeText text={brief.deepDive.workedExample.decision} />
                 </p>
                 <p>
                   <strong className="font-semibold text-foreground">
                     Why:
                   </strong>{' '}
-                  {brief.deepDive.workedExample.why}
+                  <InlineCodeText text={brief.deepDive.workedExample.why} />
                 </p>
               </div>
             </div>
@@ -262,7 +269,7 @@ export function TaskBriefSheet({
 
             {brief.driftNote && (
               <p className="text-base leading-relaxed text-secondary">
-                {brief.driftNote}
+                <InlineCodeText text={brief.driftNote} />
               </p>
             )}
 
@@ -274,25 +281,25 @@ export function TaskBriefSheet({
                     className="space-y-2 py-3 first:pt-1 last:pb-0"
                   >
                     <h3 className="text-base font-semibold text-foreground">
-                      {card.topic}
+                      <InlineCodeText text={card.topic} />
                     </h3>
                     <p className="text-sm leading-relaxed text-secondary">
                       <strong className="font-semibold text-foreground">
                         On the exam:
                       </strong>{' '}
-                      {card.examGuideAnswer}
+                      <InlineCodeText text={card.examGuideAnswer} />
                     </p>
                     <p className="text-sm leading-relaxed text-secondary">
                       <strong className="font-semibold text-foreground">
                         In live docs today:
                       </strong>{' '}
-                      {card.liveDocsToday}
+                      <InlineCodeText text={card.liveDocsToday} />
                     </p>
                     <p className="text-sm leading-relaxed text-secondary">
                       <strong className="font-semibold text-accent">
                         What to remember:
                       </strong>{' '}
-                      {card.examTakeaway}
+                      <InlineCodeText text={card.examTakeaway} />
                     </p>
                   </div>
                 ))}

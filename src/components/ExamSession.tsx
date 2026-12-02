@@ -30,6 +30,7 @@ import {
 import { getQuestionById } from '../data';
 import type { ExamDraftScore, OptionId } from '../engine';
 import { CitationList } from './CitationList';
+import { InlineCodeText } from './InlineCodeText';
 import { formatPace, formatTimer, getScenarioMeta } from './formatters';
 
 export interface FinalizedExamPayload {
@@ -640,7 +641,7 @@ export function ExamSession({
                           )}
                         </span>
                         <span className="mt-1 block text-sm font-medium text-foreground">
-                          {item.question.stem}
+                          <InlineCodeText text={item.question.stem} />
                         </span>
                       </span>
                       <ChevronDown
@@ -678,7 +679,7 @@ export function ExamSession({
                       )}
 
                       <p className="text-sm leading-relaxed text-secondary">
-                        {item.question.decisiveConstraint}
+                        <InlineCodeText text={item.question.decisiveConstraint} />
                       </p>
 
                       <div className="divide-y divide-border-subtle">
@@ -715,7 +716,7 @@ export function ExamSession({
                               </div>
 
                               <p className="font-medium text-foreground">
-                                {opt.text}
+                                <InlineCodeText text={opt.text} />
                               </p>
 
                               <p className="text-secondary">
@@ -724,7 +725,7 @@ export function ExamSession({
                                     ? 'Why it works.'
                                     : 'Why not.'}
                                 </strong>{' '}
-                                {opt.rationale}
+                                <InlineCodeText text={opt.rationale} />
                               </p>
                             </div>
                           );
@@ -736,7 +737,7 @@ export function ExamSession({
                           <strong className="font-semibold text-foreground">
                             On the exam vs. live docs:
                           </strong>{' '}
-                          {item.question.driftNote}
+                          <InlineCodeText text={item.question.driftNote} />
                         </p>
                       )}
 
@@ -943,7 +944,7 @@ export function ExamSession({
             />
           </summary>
           <p className="mt-2 text-base leading-relaxed text-secondary">
-            {question.scenarioBrief}
+            <InlineCodeText text={question.scenarioBrief} />
           </p>
         </details>
 
@@ -974,7 +975,7 @@ export function ExamSession({
             tabIndex={-1}
             className="text-lg leading-snug font-semibold text-foreground outline-none"
           >
-            {question.stem}
+            <InlineCodeText text={question.stem} />
           </h1>
 
           {question.selectCount > 1 && (
@@ -1031,7 +1032,7 @@ export function ExamSession({
                 </span>
 
                 <span className="min-w-0 flex-1 text-base leading-relaxed">
-                  {opt.text}
+                  <InlineCodeText text={opt.text} />
                 </span>
               </label>
             );

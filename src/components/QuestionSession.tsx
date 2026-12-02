@@ -30,6 +30,7 @@ import { scheduleTaskReview } from '../engine/fsrs';
 import { computeSessionPayoff } from '../engine/studyPath';
 import { formatAppointment } from '../copy';
 import { CitationList } from './CitationList';
+import { InlineCodeText } from './InlineCodeText';
 import {
   formatNextInterval,
   formatPace,
@@ -1132,7 +1133,7 @@ export function QuestionSession({
                 />
               </summary>
               <p className="mt-2 text-base leading-relaxed text-secondary">
-                {question.scenarioBrief}
+                <InlineCodeText text={question.scenarioBrief} />
               </p>
             </details>
 
@@ -1163,7 +1164,7 @@ export function QuestionSession({
                 tabIndex={-1}
                 className="text-lg leading-snug font-semibold text-foreground outline-none"
               >
-                {question.stem}
+                <InlineCodeText text={question.stem} />
               </h1>
 
               {question.selectCount > 1 && (
@@ -1229,7 +1230,7 @@ export function QuestionSession({
                           isEliminated ? 'line-through' : ''
                         }`}
                       >
-                        {opt.text}
+                        <InlineCodeText text={opt.text} />
                       </span>
                     </label>
 
@@ -1289,7 +1290,7 @@ export function QuestionSession({
                 </h1>
 
                 <p className="mt-2 text-base leading-relaxed text-secondary">
-                  {question.decisiveConstraint}
+                  <InlineCodeText text={question.decisiveConstraint} />
                 </p>
               </div>
 
@@ -1349,14 +1350,14 @@ export function QuestionSession({
                         </div>
 
                         <p className="text-base leading-snug font-medium text-foreground">
-                          {opt.text}
+                          <InlineCodeText text={opt.text} />
                         </p>
 
                         <p className="text-sm leading-relaxed text-secondary">
                           <strong className="font-semibold text-foreground">
                             {opt.isCorrect ? 'Why it works.' : 'Why not.'}
                           </strong>{' '}
-                          {opt.rationale}
+                          <InlineCodeText text={opt.rationale} />
                         </p>
                       </div>
                     );
@@ -1372,7 +1373,7 @@ export function QuestionSession({
                   <strong className="font-semibold text-foreground">
                     On the exam vs. live docs:
                   </strong>{' '}
-                  {question.driftNote}
+                  <InlineCodeText text={question.driftNote} />
                 </p>
               </section>
             )}
@@ -1396,10 +1397,10 @@ export function QuestionSession({
                   Why the answer flipped
                 </h2>
                 <p className="text-xs font-medium text-muted-foreground">
-                  {flipPair.changedConstraintLabel}
+                  <InlineCodeText text={flipPair.changedConstraintLabel} />
                 </p>
                 <p className="text-sm leading-relaxed text-secondary">
-                  {flipPair.whyDecisionFlips}
+                  <InlineCodeText text={flipPair.whyDecisionFlips} />
                 </p>
               </section>
             )}

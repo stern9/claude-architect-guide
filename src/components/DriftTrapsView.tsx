@@ -9,6 +9,7 @@ import { UI_COPY } from '../copy';
 import { DRIFT_CARDS } from '../data';
 import type { MissFingerprintEntry } from '../engine/readiness';
 import { CitationList } from './CitationList';
+import { InlineCodeText } from './InlineCodeText';
 
 export type ReviewSubTab = 'drift' | 'traps';
 
@@ -160,7 +161,7 @@ export function DriftTrapsView({
               <article key={card.id} className="space-y-3 py-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <h2 className="text-lg leading-snug font-semibold text-foreground">
-                    {card.topic}
+                    <InlineCodeText text={card.topic} />
                   </h2>
 
                   <div className="flex flex-wrap gap-1.5">
@@ -182,19 +183,19 @@ export function DriftTrapsView({
                     <strong className="font-semibold text-foreground">
                       On the exam:
                     </strong>{' '}
-                    {card.examGuideAnswer}
+                    <InlineCodeText text={card.examGuideAnswer} />
                   </p>
                   <p>
                     <strong className="font-semibold text-foreground">
                       In live docs today:
                     </strong>{' '}
-                    {card.liveDocsToday}
+                    <InlineCodeText text={card.liveDocsToday} />
                   </p>
                   <p>
                     <strong className="font-semibold text-accent">
                       What to remember:
                     </strong>{' '}
-                    {card.examTakeaway}
+                    <InlineCodeText text={card.examTakeaway} />
                   </p>
                 </div>
 

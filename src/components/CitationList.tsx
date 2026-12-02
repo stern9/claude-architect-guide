@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import type { Citation } from '../types/content';
 import { getAuthorityMeta, getCitationHref } from './formatters';
+import { InlineCodeText } from './InlineCodeText';
 
 interface CitationListProps {
   citations: Citation[];
@@ -8,8 +9,7 @@ interface CitationListProps {
 
 function cleanExcerpt(raw: string): string {
   return raw
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1');
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 }
 
 export function CitationList({ citations }: CitationListProps) {
@@ -56,7 +56,7 @@ export function CitationList({ citations }: CitationListProps) {
                 cite={citation.url}
                 className="mt-1.5 border-l-2 border-border-strong pl-2.5 text-sm leading-relaxed text-secondary italic"
               >
-                &ldquo;{cleanExcerpt(citation.excerpt)}&rdquo;
+                &ldquo;<InlineCodeText text={cleanExcerpt(citation.excerpt)} />&rdquo;
               </blockquote>
 
               <p className="mt-1.5 font-mono text-xs text-muted-foreground">

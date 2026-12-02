@@ -23,6 +23,7 @@ import {
 } from '../data';
 import { isTaskDue } from '../engine/fsrs';
 import { getDomainMeta, getScenarioMeta } from './formatters';
+import { InlineCodeText } from './InlineCodeText';
 
 export type LearnSubTab = 'lessons' | 'scenarios' | 'labs';
 
@@ -327,7 +328,7 @@ export function LearnView({
                                 {task.title}
                               </p>
                               <p className="mt-0.5 line-clamp-2 text-sm leading-snug text-secondary">
-                                {task.oneLineRule}
+                                <InlineCodeText text={task.oneLineRule} />
                               </p>
                             </div>
                             <ChevronRight
@@ -376,7 +377,7 @@ export function LearnView({
                   </div>
 
                   <p className="text-base leading-relaxed text-secondary">
-                    {playbook ? playbook.overview : sc.summary}
+                    <InlineCodeText text={playbook ? playbook.overview : sc.summary} />
                   </p>
 
                   {playbook && (
@@ -385,7 +386,9 @@ export function LearnView({
                         <h3 className="text-xs font-semibold tracking-wider text-foreground uppercase">
                           Architecture pattern
                         </h3>
-                        <p className="mt-1">{playbook.architecturePattern}</p>
+                        <p className="mt-1">
+                          <InlineCodeText text={playbook.architecturePattern} />
+                        </p>
                       </div>
 
                       <div>
@@ -410,7 +413,9 @@ export function LearnView({
                         </h3>
                         <ul className="mt-1 list-disc space-y-1 pl-5">
                           {playbook.typicalFailureModes.map((mode, idx) => (
-                            <li key={idx}>{mode}</li>
+                            <li key={idx}>
+                              <InlineCodeText text={mode} />
+                            </li>
                           ))}
                         </ul>
                       </div>
@@ -419,7 +424,9 @@ export function LearnView({
                         <h3 className="text-xs font-semibold tracking-wider text-accent uppercase">
                           Exam lens
                         </h3>
-                        <p className="mt-1">{playbook.examLens}</p>
+                        <p className="mt-1">
+                          <InlineCodeText text={playbook.examLens} />
+                        </p>
                       </div>
 
                       {playbook.primaryTaskIds.length > 0 && (
@@ -526,7 +533,7 @@ export function LearnView({
                           Goal
                         </h3>
                         <p className="mt-1 text-base leading-relaxed text-secondary">
-                          {lab.goal}
+                          <InlineCodeText text={lab.goal} />
                         </p>
                       </div>
 
@@ -535,7 +542,7 @@ export function LearnView({
                           Break it on purpose first
                         </h3>
                         <p className="mt-1 text-base leading-relaxed text-secondary">
-                          {lab.deliberateFailure}
+                          <InlineCodeText text={lab.deliberateFailure} />
                         </p>
                       </div>
 
@@ -567,7 +574,7 @@ export function LearnView({
                                       : 'text-foreground'
                                   }`}
                                 >
-                                  {step}
+                                  <InlineCodeText text={step} />
                                 </label>
                               </div>
                             );
@@ -580,7 +587,7 @@ export function LearnView({
                           What to verify
                         </h3>
                         <p className="mt-1 text-base leading-relaxed text-secondary">
-                          {lab.whatToVerify}
+                          <InlineCodeText text={lab.whatToVerify} />
                         </p>
                       </div>
 
