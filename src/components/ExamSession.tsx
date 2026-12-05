@@ -250,8 +250,9 @@ export function ExamSession({
 
       if (left <= 0) {
         // Submit automatically once; if that fails, the learner retries with the Retry button
-        // instead of a new attempt (and a cleared error) every tick.
-        if (!autoTimeoutTriedRef.current) {
+        // instead of a new attempt (and a cleared error) every tick. A manual submit still in
+        // flight is left to finish; if it fails, the next tick makes the timed-out attempt.
+        if (!autoTimeoutTriedRef.current && !finalizingRef.current) {
           autoTimeoutTriedRef.current = true;
           void runFinalize(currentDraft, true);
         }
@@ -323,8 +324,11 @@ export function ExamSession({
     return questionStatuses;
   }, [questionStatuses, navigatorFilter]);
 
+  /** After the deadline answers are final, even while a failed submit waits for Retry. */
+  const isPastDeadline = () => Date.now() >= Date.parse(latestDraftRef.current.deadlineAt);
+
   const handleSelectOption = (optionId: OptionId) => {
-    if (finalized || isFinalizing || !question) return;
+    if (finalized || isFinalizing || !question || isPastDeadline()) return;
     const currentSelected = draft.answers[question.id] ?? [];
     let nextSelected: OptionId[];
 
@@ -350,7 +354,7 @@ export function ExamSession({
   };
 
   const handleToggleFlag = () => {
-    if (finalized || isFinalizing || !question) return;
+    if (finalized || isFinalizing || !question || isPastDeadline()) return;
     const currentlyFlagged = flaggedSet.has(question.id);
     const nextFlags = currentlyFlagged
       ? draft.flags.filter((id) => id !== question.id)
