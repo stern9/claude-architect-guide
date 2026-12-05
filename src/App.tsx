@@ -317,6 +317,30 @@ function LoadingStatus({ label }: { label: string }) {
   );
 }
 
+interface UnsavedDraft {
+  draft: ExamDraft;
+  /** Stored revision the failed save was based on. */
+  revision: number;
+}
+
+/**
+ * Writes this tab's failed-save snapshot before an expired sitting is scored, only if storage
+ * is still at the revision that snapshot was based on. Throws if storage is still failing.
+ */
+async function flushUnsavedDraft(
+  ref: { current: UnsavedDraft | null },
+  stored: ExamDraft,
+): Promise<void> {
+  const unsaved = ref.current;
+  if (!unsaved || examResultId(unsaved.draft) !== examResultId(stored)) return;
+  if (unsaved.revision !== draftRevision(stored)) {
+    ref.current = null;
+    return;
+  }
+  await updateExamDraft({ ...unsaved.draft, revision: unsaved.revision });
+  ref.current = null;
+}
+
 export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const didMountFocusRef = useRef(false);
@@ -326,8 +350,11 @@ export default function App() {
   /** Draft saves run one at a time, each based on the last revision storage confirmed. */
   const draftSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const draftRevisionRef = useRef<{ id: string; revision: number } | null>(null);
-  /** Latest draft snapshot whose save failed; retried before the sitting is finalized. */
-  const unsavedDraftRef = useRef<ExamDraft | null>(null);
+  /**
+   * Latest draft snapshot whose save failed, with the stored revision it was based on. It is
+   * retried before the sitting is scored, but only while storage is still at that revision.
+   */
+  const unsavedDraftRef = useRef<UnsavedDraft | null>(null);
   const exitExamRef = useRef<() => void>(() => undefined);
   const swUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(
     null,
@@ -447,6 +474,12 @@ export default function App() {
         // Deadline expiry scores the authoritative stored answers (no revision check: after the
         // deadline they are final whichever tab saved them). A sitting that was already
         // recorded (e.g. restored from a backup) just has its slot cleared.
+        // This tab's last answer may have failed to save: write it first (throws if storage is
+        // still failing, so the sitting stays unscored and is retried on the next check).
+        if (!alreadyCommitted) {
+          await draftSaveChainRef.current;
+          await flushUnsavedDraft(unsavedDraftRef, draft);
+        }
         const outcome: FinalizeExamOutcome = await finalizeExamSession({
           expected: draft,
           build: buildFinalizeArtifacts,
@@ -1577,6 +1610,8 @@ export default function App() {
   /** Another tab or snapshot won: show the authoritative state and leave the exam screen. */
   const handleStaleExam = useCallback((latest: Progress) => {
     draftRevisionRef.current = null;
+    // Another tab's answers won: this tab's failed snapshot must never be written over them.
+    unsavedDraftRef.current = null;
     progressRef.current = latest;
     setProgress(latest);
     setStorageActionError(STALE_EXAM_MESSAGE);
@@ -1604,7 +1639,7 @@ export default function App() {
             return;
           }
           draftRevisionRef.current = { id, revision: outcome.revision };
-          if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current) === id) unsavedDraftRef.current = null;
+          if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current.draft) === id) unsavedDraftRef.current = null;
           setProgress((prev) => {
             if (!prev.examDraft || examResultId(prev.examDraft) !== id) return prev;
             const updated = { ...prev, examDraft: { ...prev.examDraft, revision: outcome.revision } };
@@ -1613,7 +1648,7 @@ export default function App() {
           });
           setVolatileStorage(isStorageVolatile());
         } catch (err) {
-          unsavedDraftRef.current = nextDraft;
+          unsavedDraftRef.current = { draft: nextDraft, revision: base.revision };
           setStorageActionError(
             err instanceof Error
               ? `Couldn't save exam draft (${err.message}).`
@@ -1642,10 +1677,17 @@ export default function App() {
       // An answer whose save failed must reach storage before scoring, or the cold sitting would
       // be scored without it. Retry once; if it still fails, keep the sitting open (Retry).
       const unsaved = unsavedDraftRef.current;
-      if (unsaved && examResultId(unsaved) === id) {
-        await handleSaveExamDraft(unsaved);
-        if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current) === id) {
-          throw new Error('your latest answers are not saved yet');
+      if (unsaved && examResultId(unsaved.draft) === id) {
+        const known = draftRevisionRef.current;
+        if (known?.id !== id || known.revision !== unsaved.revision) {
+          // Storage moved on since that save failed (another tab, or a resume from storage):
+          // the stored answers are authoritative, so the old snapshot is dropped, never written.
+          unsavedDraftRef.current = null;
+        } else {
+          await handleSaveExamDraft(unsaved.draft);
+          if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current.draft) === id) {
+            throw new Error('your latest answers are not saved yet');
+          }
         }
       }
       const known = draftRevisionRef.current;

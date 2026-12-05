@@ -91,8 +91,8 @@ export function ActiveTabGate({ children }: { children: ReactNode }) {
     channelRef.current = channel;
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; from?: string } | null;
-      // A steal already rejects this tab's lock request (AbortError), which demotes it above.
-      // The broadcast only covers tabs whose request was still pending, so it never releases a held lock.
+      // A steal rejects this tab's lock request, held or still pending (AbortError), which
+      // demotes it above. The broadcast only demotes a tab that has no lock request at all.
       if (data?.type === 'takeover' && data.from !== tabIdRef.current && !releaseRef.current) {
         setState('inactive');
       }

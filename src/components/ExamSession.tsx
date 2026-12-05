@@ -142,6 +142,7 @@ export function ExamSession({
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const finalizingRef = useRef(Boolean(initialFinalized));
+  const autoTimeoutTriedRef = useRef(false);
 
   const [remainingMs, setRemainingMs] = useState<number>(() =>
     Math.max(0, Date.parse(initialDraft.deadlineAt) - Date.now()),
@@ -248,7 +249,12 @@ export function ExamSession({
       setRemainingMs(left);
 
       if (left <= 0) {
-        void runFinalize(currentDraft, true);
+        // Submit automatically once; if that fails, the learner retries with the Retry button
+        // instead of a new attempt (and a cleared error) every tick.
+        if (!autoTimeoutTriedRef.current) {
+          autoTimeoutTriedRef.current = true;
+          void runFinalize(currentDraft, true);
+        }
         return;
       }
 
