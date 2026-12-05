@@ -781,7 +781,7 @@ export const V2_PRACTICE_D1_D2: QuestionItem[] = [
     options: [
       right(
         'A',
-        'Return clean as hookSpecificOutput.updatedToolOutput, so that it replaces the raw result.',
+        'Return clean as hookSpecificOutput.updatedToolOutput, so that it replaces the raw tool result.',
         'updatedToolOutput replaces the result before Claude receives it, and it works for both MCP and built-in tools.',
       ),
       wrong(
@@ -892,7 +892,7 @@ export const V2_PRACTICE_D1_D2: QuestionItem[] = [
       wrong(
         'E',
         'wrong-layer-or-scope',
-        'Run the existing prompt on a larger context window, with covenants moved to the beginning.',
+        'Run the existing prompt in a larger context window, with covenants placed first.',
         'The packages already fit, and reordering shifts the thin coverage to some other section.',
       ),
     ],
@@ -1019,7 +1019,7 @@ export const V2_PRACTICE_D1_D2: QuestionItem[] = [
       wrong(
         'A',
         'wrong-layer-or-scope',
-        'Grep for imports of src/fees, then report every importing file as a caller of computeFee.',
+        'Grep for imports of src/fees, then report each importer as a caller of computeFee.',
         'Many of those files import unrelated functions, so the list would be broad and unreliable.',
       ),
       wrong(
@@ -1160,7 +1160,7 @@ export const V2_PRACTICE_D1_D2: QuestionItem[] = [
       wrong(
         'A',
         'over-engineering-hook-overkill',
-        'Add a hook that denies Grep whenever its pattern resembles a symbol name, and suggests index_search instead.',
+        'Add a hook that denies Grep whenever its pattern resembles a symbol name, and suggests index_search.',
         'A hook could redirect calls, but guessing symbols from patterns is brittle and unneeded for a poor description.',
       ),
       right(
@@ -1277,7 +1277,7 @@ export const V2_PRACTICE_D1_D2: QuestionItem[] = [
       wrong(
         'D',
         'wrong-layer-or-scope',
-        'Move both server entries from .mcp.json into ~/.claude.json on every developer and runner machine.',
+        'Move both server entries from .mcp.json into ~/.claude.json on each developer and runner machine.',
         'The shared issues server belongs in project scope, where every clone receives the same configuration.',
       ),
       wrong(

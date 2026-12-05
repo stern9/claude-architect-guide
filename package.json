@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "check:content": "tsx scripts/check-content.ts",
     "check:ui": "tsx scripts/check-ui.ts",
-    "check": "npm run typecheck && npm run test && npm run check:content && npm run check:ui"
+    "check:mocks": "tsx scripts/validate-mock-part.ts a-1 && tsx scripts/validate-mock-part.ts a-2 && tsx scripts/validate-mock-part.ts b-1 && tsx scripts/validate-mock-part.ts b-2",
+    "check:guide": "tsx scripts/check-guide-excerpts.ts",
+    "check": "npm run typecheck && npm run test && npm run check:content && npm run check:mocks && npm run check:ui"
   },
   "dependencies": {
     "idb": "^8.0.3",

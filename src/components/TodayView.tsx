@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
+  CalendarDays,
   ChevronRight,
   Clock,
   HelpCircle,
@@ -23,7 +25,7 @@ import type {
   TopicMasteryState,
   TopicMasterySummary,
 } from '../engine/studyPath';
-import { formatTimer } from './formatters';
+import { formatTimer, getExamTitle } from './formatters';
 
 interface TodayViewProps {
   isOnline: boolean;
@@ -43,6 +45,10 @@ interface TodayViewProps {
   onOpenBackup: () => void;
   onOpenReviewDrift: () => void;
   onOpenReviewTraps: () => void;
+  /** Set while a 7-Day Sprint is active: this view is its "Free study" mode. */
+  onBackToSprint?: () => void;
+  /** Shown when the learner is not on a sprint, to set an exam date later. */
+  onOpenSprintSetup?: () => void;
 }
 
 const PRIMARY_BUTTON =
@@ -185,7 +191,10 @@ export function TodayView({
   onOpenBackup,
   onOpenReviewDrift,
   onOpenReviewTraps,
+  onBackToSprint,
+  onOpenSprintSetup,
 }: TodayViewProps) {
+  const inSprintFreeStudy = Boolean(onBackToSprint);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -240,9 +249,7 @@ export function TodayView({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold tracking-wide text-accent uppercase">
-              {examDraft.mode === 'checkpoint'
-                ? 'Cold Checkpoint in progress'
-                : 'Exam Simulation in progress'}
+              {getExamTitle(examDraft)} in progress
             </span>
             <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
               <Clock aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
@@ -400,6 +407,17 @@ export function TodayView({
 
   return (
     <div className="space-y-4 px-4 pt-safe pb-nav-clearance">
+      {onBackToSprint && (
+        <button
+          type="button"
+          onClick={onBackToSprint}
+          className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-sm font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-elevated"
+        >
+          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+          <span>Back to my 7-day plan</span>
+        </button>
+      )}
+
       {/* Calm Header */}
       <header className="pt-1">
         <div className="flex items-center justify-between gap-2">
@@ -407,7 +425,7 @@ export function TodayView({
             tabIndex={-1}
             className="min-w-0 flex-1 text-2xl leading-tight font-bold tracking-tight text-foreground outline-none"
           >
-            {UI_COPY.tabs.today.heading}
+            {inSprintFreeStudy ? 'Free study' : UI_COPY.tabs.today.heading}
           </h1>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -439,7 +457,9 @@ export function TodayView({
         </div>
 
         <p className="mt-1 text-sm leading-snug text-muted-foreground">
-          {UI_COPY.tabs.today.guidance}
+          {inSprintFreeStudy
+            ? 'Extra lessons, practice, and reviews on top of your plan. No daily cap here.'
+            : UI_COPY.tabs.today.guidance}
         </p>
       </header>
 
@@ -460,8 +480,8 @@ export function TodayView({
         </div>
       )}
 
-      {/* Quiet Momentum Line */}
-      {hasAttempts && (
+      {/* Quiet Momentum Line (multi-week framing; hidden during a sprint) */}
+      {hasAttempts && !inSprintFreeStudy && (
         <p
           className={`text-sm font-medium ${
             momentum.goalMet && hero.kind !== 'goal-met'
@@ -609,6 +629,27 @@ export function TodayView({
             </button>
           )}
         </div>
+      )}
+
+      {onOpenSprintSetup && (
+        <button
+          type="button"
+          onClick={onOpenSprintSetup}
+          className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface p-4 text-left transition-colors hover:border-border-strong"
+        >
+          <span className="flex min-w-0 items-start gap-3">
+            <CalendarDays aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-foreground">
+                Exam in a week or less?
+              </span>
+              <span className="block text-xs text-muted-foreground">
+                Set your exam date for a day-by-day 7-Day Sprint plan.
+              </span>
+            </span>
+          </span>
+          <ChevronRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </button>
       )}
     </div>
   );

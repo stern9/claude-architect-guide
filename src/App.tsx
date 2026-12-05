@@ -23,6 +23,7 @@ import {
   type FlipPair,
   type QuestionItem,
   type ScenarioId,
+  type SprintSettings,
   type TaskBrief,
   type TaskFsrsState,
   type TrapCategory,
@@ -30,42 +31,63 @@ import {
 import { UI_COPY } from './copy';
 import {
   ALL_TASK_BRIEFS,
+  FIXED_MOCKS,
+  LAPTOP_LABS,
   SEALED_QUESTIONS,
+  getFixedMock,
   getQuestionById,
   getTaskBrief,
 } from './data';
+import type { FixedMockId } from './data/mock-exams';
+import type { SprintAction, SprintStep } from './data/sprint-plan';
 import {
   buildColdCheckpoint,
   buildDueReviewQueue,
   buildExamSimulation,
+  buildFixedMockExam,
   buildLessonCheck,
   buildScenarioSprint,
   buildSmartQueue,
   buildTrapDrill,
   computeDueReviewTasks,
   computeNextAppointment,
+  computeGoNoGo,
   computeReadiness,
+  computeSprintSchedule,
+  computeDecisionUrgency,
+  prioritizeDecision,
   computeTodayMomentum,
   computeTopicMastery,
+  createExamDraft,
   discardExamDraft,
+  draftRevision,
+  examResultId,
   finalizeExamSession,
+  type FinalizeExamOutcome,
   getEarlierMissedTaskIds,
+  getFixedMockResults,
+  getSprintStepStatus,
   isStorageVolatile,
   isTaskDue,
+  lessonsOpenedForDomain,
   loadAllProgress,
   markBriefCompleted,
+  markBriefOpened,
   practicePool,
   saveAttempt,
-  saveExamDraft,
+  updateExamDraft,
+  saveSprintSettings,
   saveTaskFsrs,
-  scheduleTaskReview,
+  buildFinalizeArtifacts,
   scoreExamDraft,
   selectTodayHero,
   toggleBriefCompleted,
   toggleLabCompleted,
   toggleLabStep,
   toggleQuestionFlagged,
+  toggleSprintStepDone,
   type Progress,
+  type SprintProgressContext,
   type TodayHeroAction,
 } from './engine';
 import { BottomNav, type AppTab } from './components/BottomNav';
@@ -79,6 +101,7 @@ import type {
 } from './components/QuestionSession';
 import type { FinalizedExamPayload } from './components/ExamSession';
 import { TodayView } from './components/TodayView';
+import type { SprintMockStatus } from './components/SprintTodayView';
 
 const BackupDrawer = lazy(() =>
   import('./components/BackupDrawer').then((m) => ({
@@ -123,6 +146,26 @@ const ExamSession = lazy(() =>
     default: m.ExamSession,
   })),
 );
+const SprintTodayView = lazy(() =>
+  import('./components/SprintTodayView').then((m) => ({
+    default: m.SprintTodayView,
+  })),
+);
+const SprintSetupSheet = lazy(() =>
+  import('./components/SprintSetupSheet').then((m) => ({
+    default: m.SprintSetupSheet,
+  })),
+);
+const SprintGuideSheet = lazy(() =>
+  import('./components/SprintGuideSheet').then((m) => ({
+    default: m.SprintGuideSheet,
+  })),
+);
+const ExamTipsSheet = lazy(() =>
+  import('./components/ExamTipsSheet').then((m) => ({
+    default: m.ExamTipsSheet,
+  })),
+);
 
 const ALL_TASK_IDS = ALL_TASK_BRIEFS.map((b) => b.id);
 const SIMULATION_DURATION_MS = 120 * 60 * 1000;
@@ -140,9 +183,14 @@ const INITIAL_PROGRESS: Progress = {
   examDraft: null,
   examResults: [],
   checkpointReleased: false,
+  sprint: null,
+  sprintDoneStepIds: [],
+  openedBriefIds: [],
 };
 
-type TodaySheet = 'none' | 'progress' | 'guide';
+type TodaySheet = 'none' | 'progress' | 'guide' | 'sprint-setup' | 'tips' | 'sprint-guide';
+/** In sprint mode, 'plan' shows the day checklist and 'free' shows the regular Today view. */
+type TodayMode = 'plan' | 'free';
 
 interface ActiveSession {
   key: number;
@@ -156,6 +204,7 @@ interface ActiveExam {
   key: number;
   initialDraft: ExamDraft;
   initialFinalized?: FinalizedExamPayload | null;
+  isRetake?: boolean;
 }
 
 interface NavSnapshot {
@@ -170,6 +219,8 @@ interface NavSnapshot {
   practiceSubView: PracticeSubView;
   hasSession: boolean;
   hasExam: boolean;
+  todayMode?: TodayMode;
+  factDomainFilter?: DomainId[];
 }
 
 function makeAttemptId(): string {
@@ -193,80 +244,66 @@ function isOutsideDialog(event: PointerEvent<HTMLDialogElement>): boolean {
   );
 }
 
-function buildFinalizeArtifacts(
-  draft: ExamDraft,
-  currentFsrs: Record<string, TaskFsrsState>,
-) {
-  const questions = draft.questionIds
+/** A fixed mock attempt is a retake when the same form was submitted before it started. */
+function isRetakeOf(
+  exam: Pick<ExamDraft, 'mode' | 'formId' | 'startedAt'>,
+  results: readonly ExamResult[],
+): boolean {
+  return (
+    exam.mode === 'fixed-mock' &&
+    results.some(
+      ({ mode, formId, completedAt }) =>
+        mode === 'fixed-mock' &&
+        formId === exam.formId &&
+        Date.parse(completedAt) <= Date.parse(exam.startedAt),
+    )
+  );
+}
+
+/** The results screen payload for a persisted result (always scored from what storage kept). */
+function payloadFromResult(result: ExamResult, timedOut = false): FinalizedExamPayload {
+  const questions = result.questionIds
     .map((id) => getQuestionById(id))
     .filter((q): q is QuestionItem => Boolean(q));
-  const score = scoreExamDraft(questions, draft.answers);
-
-  const nowMs = Date.now();
-  const completedAt = new Date(nowMs).toISOString();
-  const effectiveEndMs = Math.min(nowMs, Date.parse(draft.deadlineAt));
-  const durationMs = Math.max(0, effectiveEndMs - Date.parse(draft.startedAt));
-  const perItemElapsedMs =
-    questions.length > 0 ? Math.round(durationMs / questions.length) : 0;
-
-  const attempts: AttemptRecord[] = score.perQuestion.map((item) => ({
-    id: draft.attemptIds[item.question.id] ?? makeAttemptId(),
-    questionId: item.question.id,
-    taskId: item.question.taskId,
-    domainId: item.question.domainId,
-    scenarioId: item.question.scenarioId,
-    selectedOptionIds: [...item.selected],
-    correctOptionIds: item.question.options
-      .filter((opt) => opt.isCorrect)
-      .map((opt) => opt.id),
-    isCorrect: item.isCorrect,
-    missedTraps: item.missedTraps,
-    elapsedMs: perItemElapsedMs,
-    mode: draft.mode,
-    contentVersion: draft.contentVersion,
-    timestamp: completedAt,
-  }));
-
-  const taskAllCorrect = new Map<string, boolean>();
-  for (const item of score.perQuestion) {
-    const prev = taskAllCorrect.get(item.question.taskId) ?? true;
-    taskAllCorrect.set(item.question.taskId, prev && item.isCorrect);
-  }
-  const reviewDate = new Date(nowMs);
-  const fsrsUpdates: TaskFsrsState[] = [...taskAllCorrect.entries()].map(
-    ([taskId, allRight]) =>
-      scheduleTaskReview(
-        currentFsrs[taskId],
-        taskId,
-        allRight ? 'good' : 'again',
-        reviewDate,
-      ),
-  );
-
-  const result: ExamResult = {
-    id: `exam-${draft.mode}-${draft.startedAt}`,
-    mode: draft.mode,
-    startedAt: draft.startedAt,
-    completedAt,
-    durationMs,
-    questionIds: [...draft.questionIds],
-    drawnScenarios: [...draft.drawnScenarios],
-    contentVersion: draft.contentVersion,
-    totalQuestions: questions.length,
-    correctCount: score.correctCount,
-    answeredCount: score.answeredCount,
-    blankCount: score.blankCount,
-    domainBreakdown: score.domainBreakdown,
-  };
-
   return {
-    attempts,
-    fsrsUpdates,
     result,
-    score,
-    releaseCheckpoint: draft.mode === 'checkpoint',
+    score: scoreExamDraft(questions, result.answers ?? {}),
+    ...(timedOut ? { timedOut: true } : {}),
   };
 }
+
+/** A read-only draft that reopens a finished sitting for answer review. */
+function draftFromResult(result: ExamResult): ExamDraft {
+  const limitMs =
+    result.mode === 'checkpoint' ? CHECKPOINT_DURATION_MS : SIMULATION_DURATION_MS;
+  return {
+    mode: result.mode,
+    ...(result.formId ? { formId: result.formId } : {}),
+    startedAt: result.startedAt,
+    deadlineAt: new Date(Date.parse(result.startedAt) + limitMs).toISOString(),
+    questionIds: [...result.questionIds],
+    drawnScenarios: [...result.drawnScenarios],
+    contentVersion: result.contentVersion,
+    answers: result.answers ?? {},
+    flags: result.flags ?? [],
+    position: 0,
+    attemptIds: {},
+  };
+}
+
+const STALE_EXAM_MESSAGE =
+  'This exam was changed, submitted or replaced in another tab (or a newer copy was saved), so this copy was not saved. The latest saved state is shown.';
+
+/** Thrown to ExamSession when storage refused a submit as stale (the app already explained why). */
+class StaleExamError extends Error {
+  constructor() {
+    super('this sitting was changed in another tab');
+    this.name = 'StaleExamError';
+  }
+}
+
+const UNSCORED_EXAM_MESSAGE =
+  'An open fixed mock sitting included questions retired by a content update, so it was recorded as unscored. That form\'s first sitting is spent: later attempts are practice-only.';
 
 function LoadingStatus({ label }: { label: string }) {
   return (
@@ -280,12 +317,45 @@ function LoadingStatus({ label }: { label: string }) {
   );
 }
 
+interface UnsavedDraft {
+  draft: ExamDraft;
+  /** Stored revision the failed save was based on. */
+  revision: number;
+}
+
+/**
+ * Writes this tab's failed-save snapshot before an expired sitting is scored, only if storage
+ * is still at the revision that snapshot was based on. Throws if storage is still failing.
+ */
+async function flushUnsavedDraft(
+  ref: { current: UnsavedDraft | null },
+  stored: ExamDraft,
+): Promise<void> {
+  const unsaved = ref.current;
+  if (!unsaved || examResultId(unsaved.draft) !== examResultId(stored)) return;
+  if (unsaved.revision !== draftRevision(stored)) {
+    ref.current = null;
+    return;
+  }
+  await updateExamDraft({ ...unsaved.draft, revision: unsaved.revision });
+  ref.current = null;
+}
+
 export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const didMountFocusRef = useRef(false);
   const historyDepthRef = useRef(0);
   const ignoringPopRef = useRef(false);
   const reconcilingDraftRef = useRef(false);
+  /** Draft saves run one at a time, each based on the last revision storage confirmed. */
+  const draftSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const draftRevisionRef = useRef<{ id: string; revision: number } | null>(null);
+  /**
+   * Latest draft snapshot whose save failed, with the stored revision it was based on. It is
+   * retried before the sitting is scored, but only while storage is still at that revision.
+   */
+  const unsavedDraftRef = useRef<UnsavedDraft | null>(null);
+  const exitExamRef = useRef<() => void>(() => undefined);
   const swUpdateFnRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(
     null,
   );
@@ -361,6 +431,10 @@ export default function App() {
     null,
   );
   const [activeExam, setActiveExam] = useState<ActiveExam | null>(null);
+  const [todayMode, setTodayMode] = useState<TodayMode>('plan');
+  const [factDomainFilter, setFactDomainFilter] = useState<DomainId[]>([]);
+  const [focusLabId, setFocusLabId] = useState<string | null>(null);
+  const handleFocusLabHandled = useCallback(() => setFocusLabId(null), []);
 
   const openBackupDrawer = useCallback(() => {
     setHasOpenedBackup(true);
@@ -380,32 +454,46 @@ export default function App() {
       const hasAllQuestions =
         draft.questionIds.length > 0 &&
         draft.questionIds.every((id) => Boolean(getQuestionById(id)));
+      const alreadyCommitted = (loaded.examResults ?? []).some(
+        ({ id }) => id === examResultId(draft),
+      );
+      const outdated = draft.contentVersion !== CONTENT_PACK_VERSION || !hasAllQuestions;
 
-      if (draft.contentVersion !== CONTENT_PACK_VERSION || !hasAllQuestions) {
+      // A started fixed mock is never discarded (that would restore its cold eligibility): it
+      // is scored like an expired sitting, or recorded as unscored if questions were retired.
+      if (!alreadyCommitted && outdated && draft.mode !== 'fixed-mock') {
         // A checkpoint draft that can't be resumed still spends the seal.
         const updated = await discardExamDraft({
           releaseCheckpoint: draft.mode === 'checkpoint',
+          expected: draft,
         });
         return { progress: updated };
       }
 
-      if (Date.now() >= Date.parse(draft.deadlineAt)) {
-        const artifacts = buildFinalizeArtifacts(draft, loaded.fsrsByTask);
-        const finalizedProgress = await finalizeExamSession({
-          attempts: artifacts.attempts,
-          fsrsUpdates: artifacts.fsrsUpdates,
-          result: artifacts.result,
-          releaseCheckpoint: artifacts.releaseCheckpoint,
+      if (alreadyCommitted || outdated || Date.now() >= Date.parse(draft.deadlineAt)) {
+        // Deadline expiry scores the authoritative stored answers (no revision check: after the
+        // deadline they are final whichever tab saved them). A sitting that was already
+        // recorded (e.g. restored from a backup) just has its slot cleared.
+        // This tab's last answer may have failed to save: write it first (throws if storage is
+        // still failing, so the sitting stays unscored and is retried on the next check).
+        if (!alreadyCommitted) {
+          await draftSaveChainRef.current;
+          await flushUnsavedDraft(unsavedDraftRef, draft);
+        }
+        const outcome: FinalizeExamOutcome = await finalizeExamSession({
+          expected: draft,
+          build: buildFinalizeArtifacts,
         });
+        if (outcome.status !== 'committed') return { progress: outcome.progress };
+        if (outcome.result.unscored) {
+          setStorageActionError(UNSCORED_EXAM_MESSAGE);
+          return { progress: outcome.progress };
+        }
         return {
-          progress: finalizedProgress,
+          progress: outcome.progress,
           expiredExam: {
-            draft,
-            finalized: {
-              result: artifacts.result,
-              score: artifacts.score,
-              timedOut: true,
-            },
+            draft: outcome.draft,
+            finalized: payloadFromResult(outcome.result, true),
           },
         };
       }
@@ -425,6 +513,7 @@ export default function App() {
         key: Date.now(),
         initialDraft: expiredExam.draft,
         initialFinalized: expiredExam.finalized,
+        isRetake: isRetakeOf(expiredExam.draft, progressRef.current.examResults ?? []),
       });
       window.scrollTo({ top: 0, behavior: 'instant' });
     },
@@ -681,6 +770,8 @@ export default function App() {
       practiceSubView,
       hasSession: Boolean(activeSession),
       hasExam: Boolean(activeExam),
+      todayMode,
+      factDomainFilter,
       ...overrides,
     }),
     [
@@ -694,6 +785,8 @@ export default function App() {
       practiceSubView,
       activeSession,
       activeExam,
+      todayMode,
+      factDomainFilter,
     ],
   );
 
@@ -740,6 +833,8 @@ export default function App() {
           practiceSubView: 'menu',
           hasSession: false,
           hasExam: false,
+          todayMode: 'plan',
+          factDomainFilter: [],
         };
         window.history.replaceState(initial, '');
       }
@@ -776,6 +871,8 @@ export default function App() {
       );
       setReviewSubTab(snap.reviewSubTab);
       setPracticeSubView(snap.practiceSubView);
+      setTodayMode(snap.todayMode ?? 'plan');
+      setFactDomainFilter(snap.factDomainFilter ?? []);
       if (!snap.hasSession) {
         setActiveSession(null);
       }
@@ -789,7 +886,7 @@ export default function App() {
   }, []);
 
   // Move keyboard focus to visible view's <h1> on view transitions
-  const viewFocusSignature = `${isLoaded}|${Boolean(loadError)}|${activeTab}|${todaySheet}|${selectedBrief?.id ?? ''}|${overlayBrief?.id ?? ''}|${activeSession?.key ?? ''}|${activeExam?.key ?? ''}|${practiceSubView}`;
+  const viewFocusSignature = `${isLoaded}|${Boolean(loadError)}|${activeTab}|${todaySheet}|${todayMode}|${reviewSubTab === 'facts'}|${selectedBrief?.id ?? ''}|${overlayBrief?.id ?? ''}|${activeSession?.key ?? ''}|${activeExam?.key ?? ''}|${practiceSubView}`;
   useEffect(() => {
     if (!isLoaded) return;
     if (!didMountFocusRef.current) {
@@ -852,10 +949,28 @@ export default function App() {
     };
   }, [viewFocusSignature, isLoaded]);
 
-  // Leak-free practice pool (never exposes sealed Cold Checkpoint items before release!)
+  // Fixed mock forms join practice only after they have been submitted once.
+  const releasedMockFormIds = useMemo(
+    () =>
+      [
+        ...new Set(
+          (progress.examResults ?? []).flatMap(({ mode, formId }) =>
+            mode === 'fixed-mock' && formId ? [formId] : [],
+          ),
+        ),
+      ].sort(),
+    [progress.examResults],
+  );
+  const releasedMockKey = releasedMockFormIds.join(',');
+
+  // Leak-free practice pool (never exposes sealed Cold Checkpoint or unsubmitted mock items!)
   const pool = useMemo(
-    () => practicePool({ checkpointReleased: progress.checkpointReleased }),
-    [progress.checkpointReleased],
+    () =>
+      practicePool({
+        checkpointReleased: progress.checkpointReleased,
+        releasedMockFormIds: releasedMockKey ? releasedMockKey.split(',') : [],
+      }),
+    [progress.checkpointReleased, releasedMockKey],
   );
 
   // Readiness & queue counts
@@ -924,6 +1039,111 @@ export default function App() {
       ),
     [progress.completedBriefIds, progress.attempts, progress.fsrsByTask, nowMs],
   );
+  // 7-Day Sprint state
+  const sprintSettings: SprintSettings | null = progress.sprint ?? null;
+  const sprintActive =
+    sprintSettings?.mode === 'sprint' && Boolean(sprintSettings.examAt);
+  const needsSprintSetup = progress.sprint === null || progress.sprint === undefined;
+  const sprintSchedule = useMemo(
+    () =>
+      sprintSettings?.mode === 'sprint' && sprintSettings.examAt
+        ? computeSprintSchedule(
+            { examAt: sprintSettings.examAt, startedAt: sprintSettings.startedAt },
+            new Date(nowMs),
+          )
+        : null,
+    [sprintSettings, nowMs],
+  );
+  const checkpointTaken =
+    Boolean(progress.checkpointReleased) || readiness.checkpointSummary.completed;
+  const sprintCtx = useMemo<SprintProgressContext>(
+    () => ({
+      examResults: progress.examResults ?? [],
+      checkpointTaken,
+      completedBriefIds: progress.completedBriefIds,
+      openedBriefIds: progress.openedBriefIds ?? [],
+      completedLabIds: progress.completedLabIds,
+      doneStepIds: progress.sprintDoneStepIds ?? [],
+    }),
+    [
+      progress.examResults,
+      checkpointTaken,
+      progress.completedBriefIds,
+      progress.openedBriefIds,
+      progress.completedLabIds,
+      progress.sprintDoneStepIds,
+    ],
+  );
+  const getStepStatus = useCallback(
+    (step: SprintStep) => getSprintStepStatus(step, sprintCtx),
+    [sprintCtx],
+  );
+  // Urgency comes from the real deadline and now; when urgent, the checkpoint and go/no-go
+  // move to the top of their day.
+  const sprintUrgency = useMemo(
+    () =>
+      sprintSchedule
+        ? computeDecisionUrgency(sprintSchedule, new Date(nowMs), (step) => getStepStatus(step).done)
+        : null,
+    [sprintSchedule, nowMs, getStepStatus],
+  );
+  const displayedSprintSchedule = useMemo(
+    () =>
+      sprintSchedule
+        ? prioritizeDecision(sprintSchedule, sprintUrgency, (step) => getStepStatus(step).done)
+        : null,
+    [sprintSchedule, sprintUrgency, getStepStatus],
+  );
+  const getLessonProgress = useCallback(
+    (domainId: DomainId) => lessonsOpenedForDomain(domainId, sprintCtx),
+    [sprintCtx],
+  );
+  const mockStatus = useMemo(
+    () =>
+      Object.fromEntries(
+        FIXED_MOCKS.map((form) => [
+          form.id,
+          {
+            ready: form.questions.length > 0,
+            first: getFixedMockResults(progress.examResults ?? [], form.id).first,
+          },
+        ]),
+      ) as Record<FixedMockId, SprintMockStatus>,
+    [progress.examResults],
+  );
+  const sprintCheckpointResult = readiness.checkpointSummary.completed
+    ? {
+        correct: readiness.checkpointSummary.correct,
+        total: readiness.checkpointSummary.total,
+      }
+    : null;
+  const domain1Stats = readiness.domainStats['agentic-architecture'];
+  const domain1 = {
+    accuracy: domain1Stats.unseenAccuracy,
+    count: domain1Stats.unseenAttemptCount,
+  };
+  const labsCompleted = progress.completedLabIds.filter((id) =>
+    LAPTOP_LABS.some((lab) => lab.id === id),
+  ).length;
+  const outstandingLabs = useMemo(
+    () =>
+      LAPTOP_LABS.filter((lab) => !progress.completedLabIds.includes(lab.id)).map(
+        ({ id, number, title }) => ({ id, number, title }),
+      ),
+    [progress.completedLabIds],
+  );
+  const goNoGo = computeGoNoGo({
+    checkpoint: sprintCheckpointResult,
+    domain1,
+    labsCompleted,
+  });
+
+  // During a sprint, Free study never shows the "Done for today" cap.
+  const heroMomentum = useMemo(
+    () => (sprintActive ? { ...momentum, goalMet: false } : momentum),
+    [sprintActive, momentum],
+  );
+
   const todayHero = useMemo(
     () =>
       selectTodayHero({
@@ -934,7 +1154,7 @@ export default function App() {
         checkpointReleased: Boolean(progress.checkpointReleased),
         canStartCheckpoint,
         readiness,
-        momentum,
+        momentum: heroMomentum,
         dueTasks,
         allBriefs: ALL_TASK_BRIEFS,
         pool,
@@ -948,7 +1168,7 @@ export default function App() {
       progress.checkpointReleased,
       canStartCheckpoint,
       readiness,
-      momentum,
+      heroMomentum,
       dueTasks,
       pool,
       nowMs,
@@ -975,6 +1195,27 @@ export default function App() {
         : 0,
     [pool, selectedBrief, progress.attempts],
   );
+
+  // Track opened lessons so "Read the Domain N lessons" sprint steps can tick themselves off.
+  const openedBriefId = selectedBrief?.id ?? overlayBrief?.id ?? null;
+  useEffect(() => {
+    if (!isLoaded || !openedBriefId) return;
+    if (progressRef.current.openedBriefIds?.includes(openedBriefId)) return;
+    markBriefOpened(openedBriefId)
+      .then((added) => {
+        if (!added) return;
+        setProgress((prev) => {
+          if (prev.openedBriefIds?.includes(openedBriefId)) return prev;
+          const updated = {
+            ...prev,
+            openedBriefIds: [...(prev.openedBriefIds ?? []), openedBriefId],
+          };
+          progressRef.current = updated;
+          return updated;
+        });
+      })
+      .catch(() => undefined);
+  }, [isLoaded, openedBriefId]);
 
   // Practice session launchers
   const launchSession = (
@@ -1016,7 +1257,11 @@ export default function App() {
   const launchExamWithDraft = (
     draft: ExamDraft,
     initialFinalized: FinalizedExamPayload | null = null,
+    resultsForRetake: ExamResult[] = progressRef.current.examResults ?? [],
   ) => {
+    if (!initialFinalized && draftRevisionRef.current?.id !== examResultId(draft)) {
+      draftRevisionRef.current = { id: examResultId(draft), revision: draftRevision(draft) };
+    }
     pushNavHistory({
       hasExam: true,
       hasSession: false,
@@ -1031,16 +1276,24 @@ export default function App() {
       key: Date.now(),
       initialDraft: draft,
       initialFinalized,
+      isRetake: isRetakeOf(draft, resultsForRetake),
     });
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const startNewExam = async (mode: ExamMode) => {
+  const startNewExam = async (mode: ExamMode, formId?: string) => {
     setStorageActionError(null);
-    const { questions, drawnScenarios } =
-      mode === 'checkpoint'
-        ? buildColdCheckpoint(SEALED_QUESTIONS)
-        : buildExamSimulation(pool, { attempts: progress.attempts });
+    let examSet: { questions: QuestionItem[]; drawnScenarios: ScenarioId[] };
+    if (mode === 'checkpoint') {
+      examSet = buildColdCheckpoint(SEALED_QUESTIONS);
+    } else if (mode === 'fixed-mock') {
+      const form = getFixedMock(formId);
+      if (!form) return;
+      examSet = buildFixedMockExam(form);
+    } else {
+      examSet = buildExamSimulation(pool, { attempts: progress.attempts });
+    }
+    const { questions, drawnScenarios } = examSet;
 
     if (questions.length === 0) return;
 
@@ -1053,6 +1306,7 @@ export default function App() {
 
     const draft: ExamDraft = {
       mode,
+      ...(mode === 'fixed-mock' && formId ? { formId } : {}),
       startedAt: new Date(nowMs).toISOString(),
       deadlineAt: new Date(nowMs + durationMs).toISOString(),
       questionIds: questions.map((q) => q.id),
@@ -1065,15 +1319,23 @@ export default function App() {
     };
 
     try {
-      await saveExamDraft(draft);
-      const nextProgress: Progress = {
-        ...progressRef.current,
-        examDraft: draft,
-      };
-      progressRef.current = nextProgress;
-      setProgress(nextProgress);
+      // Create-if-empty: another tab may have started an exam since this tab last loaded.
+      const outcome = await createExamDraft(draft);
+      // Always continue from the authoritative stored progress, started or refused.
+      progressRef.current = outcome.progress;
+      setProgress(outcome.progress);
+      if (!outcome.created) {
+        setStorageActionError(
+          outcome.reason === 'checkpoint-spent'
+            ? 'The Cold Checkpoint was already used (possibly in another tab), so it can\'t be started again.'
+            : 'Another exam is already in progress (possibly in another tab). Resume or end it first.',
+        );
+        handleSelectTab('practice');
+        return;
+      }
       setVolatileStorage(isStorageVolatile());
-      launchExamWithDraft(draft);
+      draftRevisionRef.current = { id: examResultId(outcome.draft), revision: draftRevision(outcome.draft) };
+      launchExamWithDraft(outcome.draft);
     } catch (err) {
       setStorageActionError(
         err instanceof Error
@@ -1085,6 +1347,30 @@ export default function App() {
 
   const handleStartExamSimulation = () => {
     void startNewExam('mock');
+  };
+
+  const handleStartFixedMock = (formId: string) => {
+    const draft = progressRef.current.examDraft;
+    if (draft) {
+      if (draft.mode === 'fixed-mock' && draft.formId === formId) {
+        launchExamWithDraft(draft);
+      } else {
+        // Another exam is open: the Practice tab shows its resume/discard banner.
+        handleSelectTab('practice');
+      }
+      return;
+    }
+    void startNewExam('fixed-mock', formId);
+  };
+
+  // Reopen a finished exam's results and answer review (needs answers saved on the result).
+  const handleReviewExamResult = (resultId: string) => {
+    const results = progressRef.current.examResults ?? [];
+    const result = results.find(({ id }) => id === resultId);
+    if (!result?.answers || result.unscored) return;
+    const hasQuestions = result.questionIds.some((id) => Boolean(getQuestionById(id)));
+    if (!hasQuestions) return;
+    launchExamWithDraft(draftFromResult(result), payloadFromResult(result), results);
   };
 
   const checkpointBlocked =
@@ -1163,56 +1449,306 @@ export default function App() {
     launchExamWithDraft(draft);
   };
 
-  const handleSaveExamDraft = useCallback(async (nextDraft: ExamDraft) => {
-    setProgress((prev) => {
-      const updated = { ...prev, examDraft: nextDraft };
-      progressRef.current = updated;
-      return updated;
+  /* ---------- 7-Day Sprint handlers ---------- */
+  const handleSaveSprint = (examAtIso: string) => {
+    const nowIso = new Date().toISOString();
+    const previous = progressRef.current.sprint;
+    // Keep the original start (for plan compression) while the same sprint is still running.
+    const keepStart =
+      previous?.mode === 'sprint' &&
+      previous.examAt &&
+      Date.parse(previous.examAt) > Date.now() - 6 * 60 * 60 * 1000;
+    const settings: SprintSettings = {
+      mode: 'sprint',
+      examAt: examAtIso,
+      startedAt: keepStart ? previous.startedAt : nowIso,
+      updatedAt: nowIso,
+    };
+    if (todaySheet === 'sprint-setup') handleCloseTodaySheet();
+    setTodayMode('plan');
+    void runGuardedMutation(() => saveSprintSettings(settings));
+  };
+
+  const handleOptOutSprint = () => {
+    const nowIso = new Date().toISOString();
+    const previous = progressRef.current.sprint;
+    const settings: SprintSettings = {
+      mode: 'standard',
+      ...(previous?.examAt ? { examAt: previous.examAt } : {}),
+      startedAt: previous?.startedAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+    if (todaySheet === 'sprint-setup') handleCloseTodaySheet();
+    setTodayMode('plan');
+    void runGuardedMutation(() => saveSprintSettings(settings));
+  };
+
+  const handleToggleSprintStep = (stepId: string) => {
+    void runGuardedMutation(() => toggleSprintStepDone(stepId));
+  };
+
+  const handleOpenSprintSetup = () => {
+    pushNavHistory({
+      activeTab: 'today',
+      todaySheet: 'sprint-setup',
+      selectedBriefId: null,
+      hasSession: false,
+      hasExam: false,
     });
-    try {
-      await saveExamDraft(nextDraft);
-      setVolatileStorage(isStorageVolatile());
-    } catch (err) {
-      setStorageActionError(
-        err instanceof Error
-          ? `Couldn't save exam draft (${err.message}).`
-          : "Couldn't save exam draft.",
-      );
+    setSelectedBrief(null);
+    setActiveTab('today');
+    setTodaySheet('sprint-setup');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleOpenFreeStudy = () => {
+    pushNavHistory({ activeTab: 'today', todaySheet: 'none', todayMode: 'free' });
+    setTodayMode('free');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleBackToSprint = () => {
+    pushNavHistory({ activeTab: 'today', todaySheet: 'none', todayMode: 'plan' });
+    setTodayMode('plan');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleOpenLab = (labId: string) => {
+    pushNavHistory({
+      activeTab: 'learn',
+      learnSubTab: 'labs',
+      selectedBriefId: null,
+      todaySheet: 'none',
+    });
+    setLearnSubTab('labs');
+    setFocusLabId(labId);
+    setLearnScrollY(0);
+    setSelectedBrief(null);
+    setTodaySheet('none');
+    setActiveTab('learn');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleOpenPracticeSubView = (subView: PracticeSubView) => {
+    pushNavHistory({
+      activeTab: 'practice',
+      practiceSubView: subView,
+      todaySheet: 'none',
+    });
+    setPracticeSubView(subView);
+    setTodaySheet('none');
+    setActiveTab('practice');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleOpenFactSheet = (domainIds: DomainId[]) => {
+    pushNavHistory({
+      activeTab: 'review',
+      reviewSubTab: 'facts',
+      factDomainFilter: domainIds,
+      todaySheet: 'none',
+    });
+    setFactDomainFilter(domainIds);
+    setReviewSubTab('facts');
+    setTodaySheet('none');
+    setActiveTab('review');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleSprintAction = (action: SprintAction) => {
+    switch (action.kind) {
+      case 'fixed-mock':
+        handleStartFixedMock(action.formId);
+        return;
+      case 'fixed-mock-review': {
+        const { first } = getFixedMockResults(
+          progressRef.current.examResults ?? [],
+          action.formId,
+        );
+        if (first) handleReviewExamResult(first.id);
+        return;
+      }
+      case 'checkpoint':
+        requestColdCheckpoint();
+        return;
+      case 'simulation':
+        if (progressRef.current.examDraft) handleSelectTab('practice');
+        else handleStartExamSimulation();
+        return;
+      case 'lessons':
+        handleOpenDomainInLearn(action.domainId);
+        return;
+      case 'lab':
+        handleOpenLab(action.labId);
+        return;
+      case 'mistake-patterns':
+        handleOpenReviewSection('traps');
+        return;
+      case 'drift-cards':
+        handleOpenReviewSection('drift');
+        return;
+      case 'fact-sheet':
+        handleOpenFactSheet(action.domainIds ?? []);
+        return;
+      case 'scenario-practice':
+        handleStartScenarioSprint(action.scenarioIds);
+        return;
+      case 'flip-pairs':
+        handleOpenPracticeSubView('flips');
+        return;
+      case 'external':
+        window.open(action.url, '_blank', 'noopener,noreferrer');
+        return;
+      case 'exam-tips':
+        handleOpenTodaySheet('tips');
+        return;
+      case 'none':
+        return;
     }
+  };
+
+  /** Another tab or snapshot won: show the authoritative state and leave the exam screen. */
+  const handleStaleExam = useCallback((latest: Progress) => {
+    draftRevisionRef.current = null;
+    // Another tab's answers won: this tab's failed snapshot must never be written over them.
+    unsavedDraftRef.current = null;
+    progressRef.current = latest;
+    setProgress(latest);
+    setStorageActionError(STALE_EXAM_MESSAGE);
+    exitExamRef.current();
   }, []);
 
-  const handleFinalizeExam = useCallback(
-    async (draft: ExamDraft): Promise<FinalizedExamPayload> => {
-      const artifacts = buildFinalizeArtifacts(
-        draft,
-        progressRef.current.fsrsByTask,
-      );
-      const updated = await finalizeExamSession({
-        attempts: artifacts.attempts,
-        fsrsUpdates: artifacts.fsrsUpdates,
-        result: artifacts.result,
-        releaseCheckpoint: artifacts.releaseCheckpoint,
+  const handleSaveExamDraft = useCallback(
+    (nextDraft: ExamDraft): Promise<void> => {
+      const id = examResultId(nextDraft);
+      const known = draftRevisionRef.current;
+      if (!known || known.id !== id) return draftSaveChainRef.current;
+      setProgress((prev) => {
+        const updated = { ...prev, examDraft: { ...nextDraft, revision: known.revision } };
+        progressRef.current = updated;
+        return updated;
       });
-      progressRef.current = updated;
-      setProgress(updated);
-      setVolatileStorage(isStorageVolatile());
-      return {
-        result: artifacts.result,
-        score: artifacts.score,
+      const run = async () => {
+        const base = draftRevisionRef.current;
+        // A previous save in this chain was refused: this sitting is no longer ours to edit.
+        if (!base || base.id !== id) return;
+        try {
+          const outcome = await updateExamDraft({ ...nextDraft, revision: base.revision });
+          if (!outcome.saved) {
+            handleStaleExam(outcome.progress);
+            return;
+          }
+          draftRevisionRef.current = { id, revision: outcome.revision };
+          if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current.draft) === id) unsavedDraftRef.current = null;
+          setProgress((prev) => {
+            if (!prev.examDraft || examResultId(prev.examDraft) !== id) return prev;
+            const updated = { ...prev, examDraft: { ...prev.examDraft, revision: outcome.revision } };
+            progressRef.current = updated;
+            return updated;
+          });
+          setVolatileStorage(isStorageVolatile());
+        } catch (err) {
+          unsavedDraftRef.current = { draft: nextDraft, revision: base.revision };
+          setStorageActionError(
+            err instanceof Error
+              ? `Couldn't save exam draft (${err.message}).`
+              : "Couldn't save exam draft.",
+          );
+        }
       };
+      const next = draftSaveChainRef.current.then(run);
+      draftSaveChainRef.current = next;
+      return next;
     },
-    [],
+    [handleStaleExam],
   );
 
-  const handleDiscardExamDraft = (releaseCheckpoint?: boolean) => {
+  /**
+   * Submits a sitting: flushes this tab's pending saves, then storage scores the authoritative
+   * stored draft under the revision check and returns the persisted result (also on retries).
+   */
+  const handleFinalizeExam = useCallback(
+    async (
+      draft: ExamDraft,
+      { timedOut = false }: { timedOut?: boolean } = {},
+    ): Promise<FinalizedExamPayload> => {
+      await draftSaveChainRef.current;
+      const id = examResultId(draft);
+      // An answer whose save failed must reach storage before scoring, or the cold sitting would
+      // be scored without it. Retry once; if it still fails, keep the sitting open (Retry).
+      const unsaved = unsavedDraftRef.current;
+      if (unsaved && examResultId(unsaved.draft) === id) {
+        const known = draftRevisionRef.current;
+        if (known?.id !== id || known.revision !== unsaved.revision) {
+          // Storage moved on since that save failed (another tab, or a resume from storage):
+          // the stored answers are authoritative, so the old snapshot is dropped, never written.
+          unsavedDraftRef.current = null;
+        } else {
+          await handleSaveExamDraft(unsaved.draft);
+          if (unsavedDraftRef.current && examResultId(unsavedDraftRef.current.draft) === id) {
+            throw new Error('your latest answers are not saved yet');
+          }
+        }
+      }
+      const known = draftRevisionRef.current;
+      const outcome = await finalizeExamSession({
+        expected: draft,
+        // A refused save leaves no known revision: then only an already-recorded result is
+        // returned, never a fresh score of someone else's answers.
+        baseRevision: timedOut ? undefined : known?.id === id ? known.revision : -1,
+        build: buildFinalizeArtifacts,
+      });
+      if (outcome.status === 'stale') {
+        handleStaleExam(outcome.progress);
+        throw new StaleExamError();
+      }
+      if (draftRevisionRef.current?.id === id) draftRevisionRef.current = null;
+      progressRef.current = outcome.progress;
+      setProgress(outcome.progress);
+      setVolatileStorage(isStorageVolatile());
+      return payloadFromResult(outcome.result, timedOut);
+    },
+    [handleStaleExam, handleSaveExamDraft],
+  );
+
+  const handleDiscardExamDraft = () => {
     const draft = progressRef.current.examDraft;
+    if (!draft) return;
+    // A started fixed mock can only be resumed or ended and submitted (see handleEndAndSubmitExamDraft).
+    if (draft.mode === 'fixed-mock') return;
     void runGuardedMutation(() =>
       discardExamDraft({
-        releaseCheckpoint: draft
-          ? draft.mode === 'checkpoint'
-          : Boolean(releaseCheckpoint),
+        releaseCheckpoint: draft.mode === 'checkpoint',
+        expected: draft,
       }),
     );
+  };
+
+  /** Ends the open sitting now and scores the saved answers (blank = wrong), then shows results. */
+  const handleEndAndSubmitExamDraft = () => {
+    const draft = progressRef.current.examDraft;
+    if (!draft) return;
+    setStorageActionError(null);
+    if (draftRevisionRef.current?.id !== examResultId(draft)) {
+      draftRevisionRef.current = { id: examResultId(draft), revision: draftRevision(draft) };
+    }
+    void handleFinalizeExam(draft)
+      .then((finalized) =>
+        launchExamWithDraft(
+          draftFromResult(finalized.result),
+          finalized,
+          progressRef.current.examResults ?? [],
+        ),
+      )
+      .catch((err: unknown) => {
+        // A stale submit already showed the authoritative state and why.
+        if (err instanceof StaleExamError) return;
+        setStorageActionError(
+          err instanceof Error
+            ? `Couldn't submit the exam (${err.message}). Use Backup to export your progress.`
+            : "Couldn't submit the exam. Use Backup to export your progress.",
+        );
+      });
   };
 
   const handleStartSmartQueue = () => {
@@ -1380,7 +1916,8 @@ export default function App() {
       tab === activeTab &&
       todaySheet === 'none' &&
       !selectedBrief &&
-      practiceSubView === 'menu'
+      practiceSubView === 'menu' &&
+      (tab !== 'today' || todayMode === 'plan')
     ) {
       window.scrollTo({ top: 0, behavior: 'instant' });
       return;
@@ -1392,7 +1929,12 @@ export default function App() {
       practiceSubView: tab === 'practice' ? 'menu' : practiceSubView,
       hasSession: false,
       hasExam: false,
+      ...(tab === 'today' ? { todayMode: 'plan' as const } : {}),
+      // Entering Review from the nav shows the whole fact sheet, not a stale deep-link filter.
+      ...(tab === 'review' ? { factDomainFilter: [] } : {}),
     });
+    if (tab === 'today') setTodayMode('plan');
+    if (tab === 'review') setFactDomainFilter([]);
     setSelectedBrief(null);
     setLearnScrollY(0);
     if (tab === 'practice') {
@@ -1516,6 +2058,9 @@ export default function App() {
     popOneHistoryIfPushed();
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
+  exitExamRef.current = () => {
+    if (activeExam) handleExitExam();
+  };
 
   // Leave the summary for a lesson by replacing the session's history entry (no popstate race).
   const handleSessionForward = (taskId: string) => {
@@ -1593,7 +2138,9 @@ export default function App() {
   const checkpointCoveredTasks = readiness.coveredTasks;
   const checkpointNeedsCoverage = checkpointCoveredTasks < ALL_TASK_IDS.length;
   const checkpointNeedsSimulation = !readiness.checklist.latestSimulationPassed;
-  const checkpointHasUnmet = checkpointNeedsCoverage || checkpointNeedsSimulation;
+  // The sprint schedules the checkpoint on its go/no-go day on purpose, so skip the "save it for last" nudge.
+  const checkpointHasUnmet =
+    !sprintActive && (checkpointNeedsCoverage || checkpointNeedsSimulation);
 
   return (
     <div className="min-h-dvh w-full overflow-x-clip bg-canvas text-foreground">
@@ -1700,6 +2247,7 @@ export default function App() {
                       key={activeExam.key}
                       initialDraft={activeExam.initialDraft}
                       initialFinalized={activeExam.initialFinalized}
+                      isRetake={activeExam.isRetake}
                       onSaveDraft={handleSaveExamDraft}
                       onFinalize={handleFinalizeExam}
                       onOpenTaskBrief={handleOpenTaskById}
@@ -1788,7 +2336,76 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'today' && todaySheet === 'none' && (
+                {activeTab === 'today' &&
+                  (todaySheet === 'sprint-setup' ||
+                    (todaySheet === 'none' && needsSprintSetup)) && (
+                    <SprintSetupSheet
+                      isFirstRun={todaySheet !== 'sprint-setup'}
+                      currentExamAt={sprintSettings?.examAt}
+                      isSprintOn={sprintActive}
+                      onSave={handleSaveSprint}
+                      onOptOut={handleOptOutSprint}
+                      onClose={handleCloseTodaySheet}
+                      onOpenGuide={() => handleOpenTodaySheet('sprint-guide')}
+                    />
+                  )}
+
+                {activeTab === 'today' && todaySheet === 'sprint-guide' && (
+                  <SprintGuideSheet
+                    onClose={handleCloseTodaySheet}
+                    onOpenTips={() => handleOpenTodaySheet('tips')}
+                    onOpenSetup={handleOpenSprintSetup}
+                  />
+                )}
+
+                {activeTab === 'today' && todaySheet === 'tips' && (
+                  <ExamTipsSheet
+                    onClose={handleCloseTodaySheet}
+                    onOpenDriftCards={() => handleOpenReviewSection('drift')}
+                    onOpenFactSheet={() => handleOpenFactSheet([])}
+                  />
+                )}
+
+                {activeTab === 'today' &&
+                  todaySheet === 'none' &&
+                  !needsSprintSetup &&
+                  sprintSchedule &&
+                  todayMode === 'plan' && (
+                    <SprintTodayView
+                      schedule={displayedSprintSchedule ?? sprintSchedule}
+                      urgency={sprintUrgency}
+                      outstandingLabs={outstandingLabs}
+                      nowMs={nowMs}
+                      getStepStatus={getStepStatus}
+                      getLessonProgress={getLessonProgress}
+                      examDraft={progress.examDraft ?? null}
+                      mockStatus={mockStatus}
+                      checkpointResult={sprintCheckpointResult}
+                      checkpointSpent={checkpointTaken}
+                      canStartCheckpoint={canStartCheckpoint}
+                      goNoGo={goNoGo}
+                      domain1={domain1}
+                      labsCompleted={labsCompleted}
+                      attemptCount={progress.attempts.length}
+                      isOnline={isOnline}
+                      swUpdateReady={swUpdateReady}
+                      onApplySwUpdate={handleApplySwUpdate}
+                      onStepAction={handleSprintAction}
+                      onToggleStepDone={handleToggleSprintStep}
+                      onResumeExam={handleResumeExam}
+                      onOpenFreeStudy={handleOpenFreeStudy}
+                      onOpenTips={() => handleOpenTodaySheet('tips')}
+                      onOpenGuide={() => handleOpenTodaySheet('sprint-guide')}
+                      onChangeDate={handleOpenSprintSetup}
+                      onOpenBackup={openBackupDrawer}
+                      onLeaveSprint={handleOptOutSprint}
+                    />
+                  )}
+
+                {activeTab === 'today' &&
+                  todaySheet === 'none' &&
+                  !needsSprintSetup &&
+                  (!sprintSchedule || todayMode === 'free') && (
                   <TodayView
                     isOnline={isOnline}
                     attemptCount={progress.attempts.length}
@@ -1807,6 +2424,10 @@ export default function App() {
                     onOpenBackup={openBackupDrawer}
                     onOpenReviewDrift={() => handleOpenReviewSection('drift')}
                     onOpenReviewTraps={() => handleOpenReviewSection('traps')}
+                    onBackToSprint={sprintSchedule ? handleBackToSprint : undefined}
+                    onOpenSprintSetup={
+                      sprintSchedule ? undefined : handleOpenSprintSetup
+                    }
                   />
                 )}
 
@@ -1847,6 +2468,8 @@ export default function App() {
                     onToggleLabCompleted={handleToggleLabCompleted}
                     onToggleLabStep={handleToggleLabStep}
                     onPracticeScenario={handleStartScenarioSprint}
+                    focusLabId={focusLabId}
+                    onFocusLabHandled={handleFocusLabHandled}
                   />
                 )}
 
@@ -1858,6 +2481,8 @@ export default function App() {
                     missFingerprint={readiness.missFingerprint}
                     onOpenTaskId={handleOpenTaskById}
                     onDrillTrap={handleDrillTrap}
+                    factDomainFilter={factDomainFilter}
+                    onFactDomainFilterChange={setFactDomainFilter}
                   />
                 )}
 
@@ -1876,6 +2501,7 @@ export default function App() {
                     canStartCheckpoint={canStartCheckpoint}
                     onResumeExam={handleResumeExam}
                     onDiscardExamDraft={handleDiscardExamDraft}
+                    onEndAndSubmitExamDraft={handleEndAndSubmitExamDraft}
                     onStartSmartQueue={handleStartSmartQueue}
                     onLaunchFlipPair={handleLaunchFlipPair}
                     onStartScenarioSprint={handleStartScenarioSprint}
@@ -1889,6 +2515,9 @@ export default function App() {
                       )
                     }
                     onToggleFlag={handleToggleFlag}
+                    examResults={progress.examResults ?? []}
+                    onStartFixedMock={handleStartFixedMock}
+                    onReviewExamResult={handleReviewExamResult}
                   />
                 )}
               </Suspense>
@@ -1908,11 +2537,14 @@ export default function App() {
               isOnline={isOnline}
               isOfflineCached={isOfflineCached}
               isVolatileStorage={volatileStorage}
+              onOpenSprintSetup={handleOpenSprintSetup}
             />
           </Suspense>
         )}
 
-        {isLoaded && !loadError && !activeSession && !activeExam && (
+        {isLoaded && !loadError && !activeSession && !activeExam &&
+          // Keep a brand-new user on the first-run setup until they pick a date or opt out.
+          !(activeTab === 'today' && todaySheet === 'none' && needsSprintSetup) && (
           <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
         )}
 

@@ -1,4 +1,7 @@
-import { getQuestionById, practicePool as getPracticePool } from '../data';
+import {
+  getQuestionById, orderFixedMockQuestions, practicePool as getPracticePool,
+  type FixedMockForm, type PracticePoolOptions,
+} from '../data';
 import { solveMockDraw } from '../data/slot-manifest';
 import {
   DOMAINS, SCENARIOS, getQuestionFamilyId,
@@ -13,15 +16,21 @@ const QUESTIONS_PER_SCENARIO = 15;
 
 const releasedPools = new WeakSet<QuestionItem[]>();
 
-/** Use the returned pool directly when selecting questions after checkpoint release. */
-export function practicePool(progress: { checkpointReleased?: boolean }): QuestionItem[] {
+/**
+ * Use the returned pool directly when selecting questions after checkpoint release
+ * or after a fixed mock form has been submitted.
+ */
+export function practicePool(progress: PracticePoolOptions): QuestionItem[] {
   const pool = getPracticePool(progress);
-  if (progress.checkpointReleased) releasedPools.add(pool);
+  if (progress.checkpointReleased || progress.releasedMockFormIds?.length) releasedPools.add(pool);
   return pool;
 }
 
+/** Any pool not authorized by practicePool() drops sealed and fixed-mock items. */
 function practiceCandidates(pool: QuestionItem[]): QuestionItem[] {
-  return releasedPools.has(pool) ? pool : pool.filter(({ pool: kind }) => kind !== 'sealed');
+  return releasedPools.has(pool)
+    ? pool
+    : pool.filter(({ pool: kind }) => kind !== 'sealed' && kind !== 'mock');
 }
 
 function latestQuestionTimes(attempts: AttemptRecord[]): Map<string, number> {
@@ -334,4 +343,9 @@ export function buildColdCheckpoint(
 ): ExamQuestionSet {
   const questions = rankQuestions(sealedPool.filter(({ pool }) => pool === 'sealed'), new Map(), rng);
   return groupByScenario(questions, SCENARIOS.map(({ id }) => id));
+}
+
+/** A fixed mock form is always the same 60 items, grouped into its four scenario blocks. */
+export function buildFixedMockExam(form: FixedMockForm): ExamQuestionSet {
+  return { drawnScenarios: [...form.scenarios], questions: orderFixedMockQuestions(form) };
 }

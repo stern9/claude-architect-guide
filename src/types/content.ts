@@ -136,7 +136,8 @@ export const ScenarioPlaybookSchema = z.object({
 export type ScenarioPlaybook = z.infer<typeof ScenarioPlaybookSchema>;
 
 export const OptionIdSchema = z.enum(['A', 'B', 'C', 'D', 'E']);
-export const QuestionPoolSchema = z.enum(['practice', 'sealed']);
+/** 'mock' = fixed mock-exam forms (Mock Exam A/B); kept unseen until that form is submitted. */
+export const QuestionPoolSchema = z.enum(['practice', 'sealed', 'mock']);
 export const QuestionArtifactSchema = z.object({
   label: z.string().min(3),
   code: z.string().min(10),
@@ -361,7 +362,7 @@ export const AttemptRecordSchema = z.object({
   isCorrect: z.boolean(),
   missedTraps: z.array(TrapCategorySchema),
   elapsedMs: nonnegativeNumber,
-  mode: z.enum(['daily', 'scenario', 'flip', 'trap', 'mock', 'checkpoint', 'lesson']),
+  mode: z.enum(['daily', 'scenario', 'flip', 'trap', 'mock', 'checkpoint', 'lesson', 'fixed-mock']),
   guessed: z.boolean().optional(),
   contentVersion: idSchema,
   timestamp: timestampSchema,
@@ -386,11 +387,14 @@ const taskFsrsSchema = z.object({
 });
 export type TaskFsrsState = z.infer<typeof taskFsrsSchema>;
 
-export const ExamModeSchema = z.enum(['mock', 'checkpoint']);
+/** 'mock' = randomized Exam Simulation, 'fixed-mock' = Mock Exam A/B (see `formId`). */
+export const ExamModeSchema = z.enum(['mock', 'checkpoint', 'fixed-mock']);
 export type ExamMode = z.infer<typeof ExamModeSchema>;
 
 const examSessionFields = {
   mode: ExamModeSchema,
+  /** Fixed mock form id ('mock-a' | 'mock-b'); absent for simulations and the checkpoint. */
+  formId: idSchema.optional(),
   startedAt: timestampSchema,
   questionIds: z.array(idSchema),
   drawnScenarios: z.array(ScenarioIdSchema),
@@ -404,6 +408,11 @@ export const ExamDraftSchema = z.object({
   flags: z.array(z.string()),
   position: z.number().int().min(0),
   attemptIds: z.record(z.string(), z.string()),
+  /**
+   * Bumped by storage on every saved edit. A save or submit based on an older revision is
+   * refused (another tab or a stale snapshot has newer answers). Absent on older drafts = 0.
+   */
+  revision: z.number().int().min(0).optional(),
 });
 export type ExamDraft = z.infer<typeof ExamDraftSchema>;
 
@@ -420,8 +429,26 @@ export const ExamResultSchema = z.object({
     correct: nonnegativeNumber.int(),
     total: nonnegativeNumber.int(),
   })),
+  /** Saved so a finished exam can be reopened for answer review (absent on older results). */
+  answers: z.record(z.string(), z.array(OptionIdSchema)).optional(),
+  flags: z.array(z.string()).optional(),
+  /**
+   * The sitting was spent but can't be scored (some of its questions were retired by a content
+   * update). It still marks the form's first sitting as used; it never counts for readiness.
+   */
+  unscored: z.boolean().optional(),
 });
 export type ExamResult = z.infer<typeof ExamResultSchema>;
+
+/** 7-Day Sprint preference. `standard` = the learner opted out ("I'm not on a 7-day sprint"). */
+export const SprintSettingsSchema = z.object({
+  mode: z.enum(['sprint', 'standard']),
+  examAt: timestampSchema.optional(),
+  /** When the sprint was first set up; used to compress the plan if fewer than 7 days were left. */
+  startedAt: timestampSchema,
+  updatedAt: timestampSchema,
+});
+export type SprintSettings = z.infer<typeof SprintSettingsSchema>;
 
 export const ProgressBackupSchema = z.object({
   schemaVersion: z.union([z.literal(1), z.literal(2)]),
@@ -435,6 +462,10 @@ export const ProgressBackupSchema = z.object({
   completedLabSteps: z.record(idSchema, z.array(nonnegativeNumber.int())).optional(),
   examResults: z.array(ExamResultSchema).optional(),
   checkpointReleased: z.boolean().optional(),
+  // 7-Day Sprint fields (optional so older backups still import).
+  sprint: SprintSettingsSchema.nullable().optional(),
+  sprintDoneStepIds: z.array(idSchema).optional(),
+  openedBriefIds: z.array(idSchema).optional(),
 }).superRefine(({ fsrsByTask }, context) => {
   for (const [key, state] of Object.entries(fsrsByTask)) {
     if (key !== state.taskId) {

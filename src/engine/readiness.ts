@@ -155,6 +155,20 @@ export function computeReadiness(
   availableQuestions: QuestionItem[] = PRACTICE_QUESTIONS,
 ): ReadinessSummary {
   const availableById = new Map(availableQuestions.map((question) => [question.id, question]));
+  // Every answer in one exam shares the exam's completion timestamp, and storage order is not
+  // stable (IndexedDB returns attempts by random primary key). Break ties deterministically by
+  // the question's position in the saved exam result, then by question id.
+  const examPosition = new Map<string, number>();
+  for (const result of examResults) {
+    result.questionIds.forEach((questionId, index) => examPosition.set(`${result.completedAt}|${questionId}`, index));
+  }
+  const position = (attempt: AttemptRecord) => examPosition.get(`${attempt.timestamp}|${attempt.questionId}`) ?? -1;
+  /** Positive when `a` is more recent than `b`. */
+  const recency = (a: AttemptRecord, b: AttemptRecord) =>
+    Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    || position(a) - position(b)
+    || (a.questionId < b.questionId ? 1 : a.questionId > b.questionId ? -1 : 0)
+    || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
   const firstByFamily = new Map<string, AttemptRecord>();
   const joined: AttemptRecord[] = [];
   for (const attempt of attempts) {
@@ -165,13 +179,13 @@ export function computeReadiness(
     joined.push(current);
     const familyId = question ? getQuestionFamilyId(question) : attempt.questionId;
     const first = firstByFamily.get(familyId);
-    if (!first || Date.parse(attempt.timestamp) < Date.parse(first.timestamp)) {
+    if (!first || recency(attempt, first) < 0) {
       firstByFamily.set(familyId, current);
     }
   }
   // A family first encountered in a lesson has already been seen when it reappears in practice.
   const unseen = [...firstByFamily.values()].filter(({ mode }) => mode !== 'lesson');
-  const windowAttempts = [...unseen].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+  const windowAttempts = [...unseen].sort((a, b) => recency(b, a))
     .slice(0, FIRST_EXPOSURE_TARGET);
   const windowCorrect = windowAttempts.filter(({ guessed, isCorrect }) => isCorrect && !guessed).length;
   const last50FirstExposures: FirstExposureWindow = {
@@ -224,7 +238,20 @@ export function computeReadiness(
   })).sort((a, b) => b.count - a.count || TRAP_LABELS[a.trap].label.localeCompare(TRAP_LABELS[b.trap].label));
 
   const results = [...examResults].sort((a, b) => Date.parse(b.completedAt) - Date.parse(a.completedAt));
-  const simulations = results.filter(({ mode, totalQuestions }) => mode === 'mock' && totalQuestions === EXAM_QUESTIONS);
+  // A fixed mock form counts like a simulation only on its first (cold) attempt; retakes are not predictive.
+  const firstFixedMockIds = new Set(
+    [...results].reverse().reduce((firstByForm, result) => {
+      if (result.mode === 'fixed-mock' && result.formId && !firstByForm.has(result.formId)) {
+        firstByForm.set(result.formId, result.id);
+      }
+      return firstByForm;
+    }, new Map<string, string>()).values(),
+  );
+  // An unscored sitting (questions retired by a content update) still spends its form's first
+  // sitting above, but never counts as a simulation.
+  const simulations = results.filter(({ id, mode, totalQuestions, unscored }) =>
+    !unscored
+    && (mode === 'mock' || (mode === 'fixed-mock' && firstFixedMockIds.has(id))) && totalQuestions === EXAM_QUESTIONS);
   const times = simulations.map(({ durationMs }) => durationMs / EXAM_QUESTIONS).sort((a, b) => a - b);
   const medianMs = times.length
     ? (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2
@@ -256,7 +283,11 @@ export function computeReadiness(
     if (checklist.latestSimulationPassed && checklist.firstExposureTargetMet) readinessTier = 'ready-cold';
     else if (checklist.twoLatestSimulationsPassed && checklist.simulationsSpaced) readinessTier = 'ready-retained';
   }
-  const checkpoint = results.find(({ mode, totalQuestions }) => mode === 'checkpoint' && totalQuestions === CHECKPOINT_QUESTIONS);
+  // Only the FIRST cold sitting counts. A later duplicate (e.g. from a stale tab before the
+  // storage guard existed) has seen the questions and must not replace the cold score.
+  const checkpoint = results
+    .filter(({ mode, totalQuestions, unscored }) => mode === 'checkpoint' && totalQuestions === CHECKPOINT_QUESTIONS && !unscored)
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || Date.parse(a.completedAt) - Date.parse(b.completedAt))[0];
   const checkpointCorrect = checkpoint?.correctCount ?? 0;
   const checkpointSummary: CheckpointSummary = {
     completed: checkpoint !== undefined,

@@ -898,7 +898,7 @@ export const DOMAIN_1_2_EXTRA_QUESTIONS: QuestionItem[] = [
       },
       {
         id: 'C',
-        text: 'Add a system prompt line that tells the agent to think carefully before selecting between the tools.',
+        text: 'Add a system prompt line that tells the agent to think carefully before choosing between the tools.',
         isCorrect: false,
         rationale:
           'Care cannot separate two vague descriptions, and the conflicting keyword instruction remains in force.',

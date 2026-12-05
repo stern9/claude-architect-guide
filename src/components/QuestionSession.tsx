@@ -32,6 +32,7 @@ import { formatAppointment } from '../copy';
 import { CitationList } from './CitationList';
 import { InlineCodeText } from './InlineCodeText';
 import {
+  formatLetterList,
   formatNextInterval,
   formatPace,
   formatTimer,
@@ -945,7 +946,7 @@ export function QuestionSession({
     selectedIds.some((id) => evaluation!.correctOptionIds.includes(id));
 
   const correctLettersJoined = evaluation
-    ? evaluation.correctOptionIds.join(' and ')
+    ? formatLetterList(evaluation.correctOptionIds)
     : '';
 
   return (
@@ -1174,7 +1175,10 @@ export function QuestionSession({
                 >
                   {question.selectCount === 2
                     ? 'Choose 2 answers. Both must be right.'
-                    : `Choose ${question.selectCount} answers. All ${question.selectCount} must be right.`}
+                    : `Choose ${question.selectCount} answers. All ${question.selectCount} must be right.`}{' '}
+                  <span className="font-mono">
+                    ({selectedIds.length}/{question.selectCount} selected)
+                  </span>
                 </p>
               )}
             </div>
@@ -1285,7 +1289,7 @@ export function QuestionSession({
                   {evaluation.isCorrect
                     ? '✓ Correct'
                     : hasPartialMultiMatch
-                      ? `Almost — ${correctLettersJoined}`
+                      ? `Almost — the answer is ${correctLettersJoined}`
                       : `✕ Not quite — it's ${correctLettersJoined}`}
                 </h1>
 

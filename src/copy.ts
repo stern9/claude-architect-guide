@@ -72,6 +72,28 @@ export const UI_COPY = {
       title: 'Mistake Patterns',
       guidance: 'Six recurring reasons wrong answers look tempting—tracked from your misses.',
     },
+    reviewFacts: {
+      title: 'Must-memorize fact sheet',
+      guidance: 'Exact flags, paths, and limits that scenario questions hinge on, grouped by domain.',
+    },
+    sprint: {
+      title: '7-Day Sprint',
+      guidance: 'One checklist per day until your exam, with each step one tap away.',
+    },
+    fixedMocks: {
+      title: 'Fixed mock exams',
+      guidance: 'The same 60 questions for everyone, so a first try is an honest, comparable score.',
+    },
+    examTips: {
+      title: 'Exam tips',
+      guidance: 'Four habits that protect points on test day.',
+    },
+  },
+  sprintSetup: {
+    heading: 'How long until your exam?',
+    intro:
+      'Pick your exam date and time. The app turns the days before it into a step-by-step plan: one short checklist per day, with the exam itself as Day 7.',
+    optOut: "I'm not on a 7-day sprint",
   },
   guideSteps: [
     {

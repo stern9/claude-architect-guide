@@ -9,6 +9,27 @@ import {
   type ScenarioMeta,
 } from '../types/content';
 import type { ReadinessStatus } from '../engine/readiness';
+import { getFixedMock } from '../data/mock-exams';
+
+/** Display name for an exam draft/result: Mock Exam A/B, Exam Simulation, or Cold Checkpoint. */
+export function getExamTitle(exam: { mode: 'mock' | 'checkpoint' | 'fixed-mock'; formId?: string }): string {
+  if (exam.mode === 'checkpoint') return 'Cold Checkpoint';
+  if (exam.mode === 'fixed-mock') return getFixedMock(exam.formId)?.title ?? 'Mock exam';
+  return 'Exam Simulation';
+}
+
+const SELECT_WORDS: Record<number, string> = { 2: 'TWO', 3: 'THREE', 4: 'FOUR' };
+
+/** Exam-style multi-select label: "Select TWO", "Select THREE". */
+export function formatSelectLabel(selectCount: number): string {
+  return `Select ${SELECT_WORDS[selectCount] ?? selectCount}`;
+}
+
+/** "A", "A and C", "A, C and E". */
+export function formatLetterList(letters: readonly string[]): string {
+  if (letters.length <= 1) return letters.join('');
+  return `${letters.slice(0, -1).join(', ')} and ${letters.at(-1)}`;
+}
 
 export function getDomainMeta(domainId: DomainId): DomainMeta {
   return DOMAINS.find((d) => d.id === domainId) ?? DOMAINS[0];

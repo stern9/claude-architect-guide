@@ -6,6 +6,7 @@ import {
   DRIFT_CARDS, LAPTOP_LABS, PRACTICE_QUESTIONS,
 } from '../src/data/index.ts';
 import { MOCK_SCENARIO_DRAWS, SLOT_MANIFEST, solveMockDraw } from '../src/data/slot-manifest.ts';
+import { FIXED_MOCKS, FIXED_MOCK_QUESTIONS_PER_FORM } from '../src/data/mock-exams.ts';
 import {
   DOMAINS,
   SCENARIOS,
@@ -62,6 +63,7 @@ const MOCK_DOMAIN_QUOTAS = [16, 11, 12, 12, 9];
 const OPTION_REFERENCE = /\boptions?\s*(?:\(\s*)?[A-E]\b|\b[A-E]\s*(?:,|and\b|or\b|&)\s*(?:and\s+|or\s+)?[A-E]\b|\b(?:all|none) of the above\b/;
 
 const diagnostics: string[] = [];
+const warnings: string[] = [];
 const copyDiagnostics: string[] = [];
 const BANNED_COPY = /\b(?:Prompt\s*!=\s*Gate|Bad\s+Signal|Drift\s*&\s*Traps|Stem-1st|exact\s+set|Miss\s+Fingerprint)\b/gi;
 
@@ -285,6 +287,59 @@ function checkAuthoredSlots(questions: readonly QuestionItem[]): void {
   }
 }
 
+/**
+ * Fixed mock forms (Mock Exam A/B) live in their own 'mock' pool. Both forms are required
+ * release deliverables: each must be a complete, exam-shaped 60-item form (errors, not warnings).
+ */
+function checkFixedMocks(seenIds: Set<string>): number {
+  let validCount = 0;
+  // Release gate: both named forms must exist with a full 60 items.
+  for (const requiredId of ['mock-a', 'mock-b']) {
+    if (!FIXED_MOCKS.some(({ id }) => id === requiredId)) diagnostics.push(`Fixed mock form ${requiredId} is missing`);
+  }
+  for (const form of FIXED_MOCKS) {
+    const label = form.title;
+    if (form.questions.length === 0) {
+      diagnostics.push(`${label}: has no questions (expected ${FIXED_MOCK_QUESTIONS_PER_FORM})`);
+      continue;
+    }
+    const valid = validate(`${label} question`, form.questions, QuestionItemSchema);
+    validCount += valid.length;
+    for (const question of valid) {
+      const itemLabel = `${label} ${question.id}`;
+      if (seenIds.has(question.id)) diagnostics.push(`${itemLabel}: duplicate question ID across pools`);
+      seenIds.add(question.id);
+      if (question.pool !== 'mock') diagnostics.push(`${itemLabel}: fixed mock items must use pool 'mock'`);
+      if (question.pairId || question.variant !== 'standalone') {
+        diagnostics.push(`${itemLabel}: fixed mock items must be standalone without a pairId`);
+      }
+      if (!form.scenarios.includes(question.scenarioId)) {
+        diagnostics.push(`${itemLabel}: scenario ${question.scenarioId} is not one of this form's four scenarios`);
+      }
+      if (question.selectCount >= 2 && question.options.length !== 5) {
+        diagnostics.push(`${itemLabel}: Select ${question.selectCount} items require five options`);
+      }
+      checkQuestion(itemLabel, question);
+    }
+
+    if (form.questions.length !== FIXED_MOCK_QUESTIONS_PER_FORM) {
+      diagnostics.push(`${label}: expected ${FIXED_MOCK_QUESTIONS_PER_FORM} questions, found ${form.questions.length}`);
+      continue;
+    }
+    for (const [index, { id, number }] of DOMAINS.entries()) {
+      const count = form.questions.filter(({ domainId }) => domainId === id).length;
+      if (count !== MOCK_DOMAIN_QUOTAS[index]) {
+        diagnostics.push(`${label}: Domain ${number} has ${count} items, expected ${MOCK_DOMAIN_QUOTAS[index]}`);
+      }
+    }
+    for (const scenarioId of form.scenarios) {
+      const count = form.questions.filter((question) => question.scenarioId === scenarioId).length;
+      if (count !== 15) diagnostics.push(`${label}: scenario ${scenarioId} has ${count} items, expected 15`);
+    }
+  }
+  return validCount;
+}
+
 // TaskBriefSchema also validates every deepDive that is present.
 const briefs = validate('Task brief', ALL_TASK_BRIEFS, TaskBriefSchema);
 const pairs = validate('Flip pair', ALL_FLIP_PAIRS, FlipPairSchema);
@@ -334,6 +389,7 @@ for (const question of questions) {
   checkQuestion(`Question ${question.id}`, question);
 }
 for (const card of drift) checkCitations(`Drift card ${card.id}`, card.citations);
+const fixedMockCount = ts.sys.args.includes('--copy') ? 0 : checkFixedMocks(seenQuestionIds);
 
 const fullPracticeBank = PRACTICE_QUESTIONS.length >= PRACTICE_TARGET;
 if (!ts.sys.args.includes('--copy')) {
@@ -369,8 +425,21 @@ const longestRatio = questions.length ? correctIsLongest / questions.length : 0;
 if (fullPracticeBank && longestRatio > 0.35) {
   diagnostics.push(`Correct option is longest in ${correctIsLongest}/${questions.length} items. Maximum allowed is 35%.`);
 }
+// The inverse cue ("the longest option is never right") is just as exploitable.
+const isCorrectLongest = ({ options }: (typeof questions)[number]) =>
+  Math.max(...options.filter(({ isCorrect }) => isCorrect).map(({ text }) => text.length))
+  > Math.max(...options.filter(({ isCorrect }) => !isCorrect).map(({ text }) => text.length));
+if (fullPracticeBank && longestRatio < 0.15) {
+  diagnostics.push(`Correct option is longest in only ${correctIsLongest}/${questions.length} items. Minimum is 15% (avoid an inverse length cue).`);
+}
+const sealedItems = questions.filter(({ pool }) => pool === 'sealed');
+const sealedLongest = sealedItems.filter(isCorrectLongest).length;
+if (fullPracticeBank && sealedItems.length && sealedLongest / sealedItems.length < 0.15) {
+  diagnostics.push(`Sealed checkpoint: correct option is longest in only ${sealedLongest}/${sealedItems.length} items. Minimum is 15%.`);
+}
 
 checkCopy();
+for (const message of warnings) console.warn(`WARN ${message}`);
 if (copyDiagnostics.length > 0) {
   console.error(`check:copy failed with ${copyDiagnostics.length} issue(s).`);
   for (const message of copyDiagnostics) console.error(`- ${message}`);
@@ -391,6 +460,7 @@ if (!ts.sys.args.includes('--copy') && diagnostics.length > 0) {
     { Content: 'Scenario playbooks', Count: playbooks.length },
     { Content: 'Flip pairs', Count: pairs.length },
     { Content: 'Questions', Count: questions.length },
+    { Content: 'Fixed mock items', Count: fixedMockCount },
     { Content: 'Scenarios with questions', Count: representedScenarios.size },
     { Content: 'Drift cards', Count: drift.length },
     { Content: 'Laptop labs', Count: labs.length },

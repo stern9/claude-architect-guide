@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import {
   TRAP_LABELS,
+  type DomainId,
   type QuestionItem,
   type TrapCategory,
 } from '../types/content';
@@ -9,9 +10,10 @@ import { UI_COPY } from '../copy';
 import { DRIFT_CARDS } from '../data';
 import type { MissFingerprintEntry } from '../engine/readiness';
 import { CitationList } from './CitationList';
+import { FactSheetView } from './FactSheetView';
 import { InlineCodeText } from './InlineCodeText';
 
-export type ReviewSubTab = 'drift' | 'traps';
+export type ReviewSubTab = 'drift' | 'traps' | 'facts';
 
 interface DriftTrapsViewProps {
   subTab: ReviewSubTab;
@@ -20,6 +22,8 @@ interface DriftTrapsViewProps {
   missFingerprint: MissFingerprintEntry[];
   onOpenTaskId: (taskId: string) => void;
   onDrillTrap: (trap: TrapCategory) => void;
+  factDomainFilter: DomainId[];
+  onFactDomainFilterChange: (next: DomainId[]) => void;
 }
 
 const ALL_TRAP_KEYS = Object.keys(TRAP_LABELS) as TrapCategory[];
@@ -44,7 +48,8 @@ const ORDERED_DRIFT_CARDS = [...DRIFT_CARDS].sort((a, b) => {
 
 const REVIEW_TABS: readonly { id: ReviewSubTab; label: string }[] = [
   { id: 'drift', label: 'Exam vs. Live Docs' },
-  { id: 'traps', label: 'Mistake Patterns (6)' },
+  { id: 'traps', label: 'Mistake Patterns' },
+  { id: 'facts', label: 'Fact sheet' },
 ];
 
 export function DriftTrapsView({
@@ -54,10 +59,13 @@ export function DriftTrapsView({
   missFingerprint,
   onOpenTaskId,
   onDrillTrap,
+  factDomainFilter,
+  onFactDomainFilterChange,
 }: DriftTrapsViewProps) {
   const tabRefs = useRef<Record<ReviewSubTab, HTMLButtonElement | null>>({
     drift: null,
     traps: null,
+    facts: null,
   });
 
   const fingerprintByTrap = new Map<TrapCategory, MissFingerprintEntry>(
@@ -127,7 +135,7 @@ export function DriftTrapsView({
               tabIndex={isSelected ? 0 : -1}
               onClick={() => onSubTabChange(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`relative min-h-12 flex-1 px-3 py-2.5 text-center text-sm font-medium transition-colors ${
+              className={`relative min-h-12 flex-1 px-1.5 py-2.5 text-center text-sm leading-tight font-medium transition-colors ${
                 isSelected
                   ? 'text-accent'
                   : 'text-muted-foreground hover:text-foreground'
@@ -205,6 +213,25 @@ export function DriftTrapsView({
               </article>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* PANEL 3: MUST-MEMORIZE FACT SHEET */}
+      {subTab === 'facts' && (
+        <div
+          role="tabpanel"
+          aria-labelledby="review-tab-facts"
+          className="space-y-4"
+        >
+          <h2 className="text-lg font-semibold text-foreground">
+            {UI_COPY.activities.reviewFacts.title}
+          </h2>
+          <FactSheetView
+            domainFilter={factDomainFilter}
+            onDomainFilterChange={onFactDomainFilterChange}
+            onOpenDriftCards={() => onSubTabChange('drift')}
+            onOpenTaskId={onOpenTaskId}
+          />
         </div>
       )}
 
