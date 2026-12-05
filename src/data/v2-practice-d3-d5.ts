@@ -482,7 +482,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
     stem: 'Which change makes the output reliably machine-readable?',
     decisiveConstraint: 'A program consumes the output, and free-text result content is unreliable.',
     options: [
-      opt('A', 'Append "respond with raw JSON only, no commentary" to the prompt and keep parsing the result field.', 'A prompt request cannot guarantee valid JSON, so the intermittent failures persist.', 'prompt-as-guarantee'),
+      opt('A', 'Append "respond with JSON only, no commentary" to the prompt and keep parsing the result field.', 'A prompt request cannot guarantee valid JSON, so the intermittent failures persist.', 'prompt-as-guarantee'),
       opt('B', 'Wrap post_comments.py in a retry loop that reruns the whole review until the parse succeeds.', 'Retrying repeats an expensive review and hides that the interface is unreliable.', 'over-engineering-hook-overkill'),
       opt('C', 'Strip everything outside the first and last braces of the result field with a regular expression.', 'Pattern-stripping free text is brittle and patches the symptom downstream.', 'wrong-layer-or-scope'),
       opt('D', 'Add --json-schema with a findings schema, then read structured_output instead of the result field.', '--json-schema with JSON output returns schema-shaped data in structured_output for the script to consume.'),
@@ -508,7 +508,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
       opt('B', 'Review only the pull request’s changed files and report actionable defects, each with a suggested fix.', 'Scoping to the diff and requiring actionable findings removes legacy-file noise and vague remarks.'),
       opt('C', 'Disable the reviewer after the first run so each pull request receives exactly one review.', 'Later pushes can introduce new defects that would never be reviewed.', 'silent-suppression-context-loss'),
       opt('D', 'Include prior findings on each rerun, post only new ones, and update threads for unresolved ones.', 'Supplying earlier findings lets the fresh run deduplicate, so open issues update their existing thread and fixed ones are not repeated.'),
-      opt('E', 'Add a second reviewer instance that deletes comments it considers low value before anything is posted.', 'A second filtering pass adds cost while the review scope and duplication stay unchanged.', 'over-engineering-hook-overkill'),
+      opt('E', 'Add a second reviewer instance that deletes comments it judges low value before anything is posted.', 'A second filtering pass adds cost while the review scope and duplication stay unchanged.', 'over-engineering-hook-overkill'),
     ],
     primaryTrap: 'silent-suppression-context-loss',
     driftStatus: 'aligned',
@@ -563,7 +563,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
     stem: 'Which restructuring loads each convention only when matching files are involved?',
     decisiveConstraint: 'Conventions follow file patterns across folders and must be shared via version control.',
     options: [
-      opt('A', 'Move each section into a CLAUDE.md in its matching directory and delete the headings from the root.', 'Directory files bind to one folder, so test conventions scattered across folders would be copied or missed.', 'wrong-layer-or-scope'),
+      opt('A', 'Move each section into a CLAUDE.md in its matching directory and remove it from the root.', 'Directory files bind to one folder, so test conventions scattered across folders would be copied or missed.', 'wrong-layer-or-scope'),
       opt('B', 'Create one .claude/rules/ file per topic with paths globs, leaving only general rules in CLAUDE.md.', 'Path-scoped rules in the project load only for matching files and travel with the repository.'),
       opt('C', 'Move the sections into ~/.claude/rules/ with path globs so each developer loads them selectively.', 'Rules in the home directory are personal, so teammates and CI never receive them.', 'wrong-layer-or-scope'),
       opt('D', 'Keep the single file and add a note asking Claude to skip the sections for unrelated file types.', 'Every section still loads, and the skip request is advisory prose.', 'prompt-as-guarantee'),
@@ -690,7 +690,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
       opt('A', 'Add "other" and "unclear" enum values plus an issue_detail string that explains the choice.', 'Extensible values with a detail string keep output structured while admitting unknown categories.'),
       opt('B', 'Make issue_type a free-form string so the model can name any category it chooses.', 'Free-form labels vary run to run and break downstream routing and counts.', 'wrong-layer-or-scope'),
       opt('C', 'Add a confidence number and route tickets scoring below 0.7 to a human review queue.', 'Uncalibrated self-reported confidence does not identify tickets that fit no category.', 'uncalibrated-proxy-or-metric'),
-      opt('D', 'Instruct the model in the prompt to pick the closest of the four categories whenever unsure.', 'Forcing a closest label keeps producing wrong categories that look valid.', 'silent-suppression-context-loss'),
+      opt('D', 'Instruct the model in the prompt to pick the closest of the four categories when unsure.', 'Forcing a closest label keeps producing wrong categories that look valid.', 'silent-suppression-context-loss'),
     ],
     primaryTrap: 'silent-suppression-context-loss',
     driftStatus: 'aligned',
@@ -950,7 +950,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
     options: [
       opt('A', 'Run the prompt on a small labeled sample, measure accuracy, and refine it before the full batch.', 'Validating on labeled data first prevents paying for 50,000 poor extractions.'),
       opt('B', 'Submit the full batch now and fix any problems by resubmitting failed custom_ids afterward.', 'Failed custom_ids reflect request errors, not poor extraction quality, so quality problems go unseen.', 'silent-suppression-context-loss'),
-      opt('C', 'Split the docstrings into ten batches and tune the prompt between batches using earlier outputs.', 'Each batch can take a day, so tuning happens slowly while errors keep costing budget.', 'wrong-layer-or-scope'),
+      opt('C', 'Split the docstrings into ten batches and tune the prompt between batches using prior outputs.', 'Each batch can take a day, so tuning happens slowly while errors keep costing budget.', 'wrong-layer-or-scope'),
       opt('D', 'Force tool use on every batch request so each response is guaranteed accurate and complete.', 'Schema compliance does not guarantee the extracted values are correct.', 'uncalibrated-proxy-or-metric'),
     ],
     primaryTrap: 'uncalibrated-proxy-or-metric',
@@ -1030,7 +1030,7 @@ export const V2_PRACTICE_D3_D5: QuestionItem[] = [
     stem: 'What should the agent do next?',
     decisiveConstraint: 'Multiple records match and the action cannot be undone.',
     options: [
-      opt('A', 'Cancel enterprise account A-902 because the highest-value plan most likely had the payment failure.', 'Plan value is a guess, not evidence of which account the requester means.', 'uncalibrated-proxy-or-metric'),
+      opt('A', 'Cancel enterprise account A-902 because the highest-value plan likely had the payment failure.', 'Plan value is a guess, not evidence of which account the requester means.', 'uncalibrated-proxy-or-metric'),
       opt('B', 'Cancel all three accounts so the subscription tied to the failed payment is certainly stopped.', 'It irreversibly cancels accounts the requester may not have meant.', 'wrong-layer-or-scope'),
       opt('C', 'Cancel the first returned account and name the record used in the confirmation message.', 'Disclosing a guess after an irreversible action does not make the guess correct.', 'silent-suppression-context-loss'),
       opt('D', 'Ask the requester for another identifier, such as an email or account ID, before any cancellation.', 'Asking for another identifier resolves the ambiguity before an irreversible action.'),

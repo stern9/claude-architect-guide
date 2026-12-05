@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type PointerEvent } from 'react';
-import { Download, Trash2, Upload, X } from 'lucide-react';
+import { CalendarDays, ChevronRight, Download, Trash2, Upload, X } from 'lucide-react';
 import {
   clearAllProgress,
   exportProgressBackup,
@@ -21,12 +21,28 @@ interface BackupDrawerProps {
   isOnline?: boolean;
   isOfflineCached?: boolean;
   isVolatileStorage?: boolean;
+  /** Opens the "How long until your exam?" 7-Day Sprint setup. */
+  onOpenSprintSetup?: () => void;
 }
 
 const buttonClass =
   'inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 const secondaryButtonClass =
   `${buttonClass} border border-border-subtle bg-surface-elevated text-foreground`;
+
+function sprintSummary(progress: Progress): string {
+  const sprint = progress.sprint;
+  if (!sprint) return 'Not set up yet';
+  if (sprint.mode === 'standard' || !sprint.examAt) return 'Off — using the regular study path';
+  const when = new Date(sprint.examAt).toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `On — exam ${when}`;
+}
 
 function isOutsideDialog(event: PointerEvent<HTMLDialogElement>): boolean {
   const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
@@ -44,6 +60,7 @@ export function BackupDrawer({
   isOnline = globalThis.navigator?.onLine,
   isOfflineCached = Boolean(globalThis.navigator?.serviceWorker?.controller),
   isVolatileStorage = isStorageVolatile(),
+  onOpenSprintSetup,
 }: BackupDrawerProps) {
   const id = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -186,6 +203,26 @@ export function BackupDrawer({
         </form>
       </header>
 
+      {onOpenSprintSetup && (
+        <button
+          type="button"
+          onClick={() => {
+            dialogRef.current?.close();
+            onOpenSprintSetup();
+          }}
+          className="mt-4 flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-elevated p-3 text-left text-sm"
+        >
+          <span className="flex min-w-0 items-start gap-2.5">
+            <CalendarDays aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-accent" />
+            <span className="min-w-0">
+              <span className="block font-semibold text-foreground">Exam date &amp; 7-Day Sprint</span>
+              <span className="block text-muted-foreground">{sprintSummary(progress)}</span>
+            </span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+        </button>
+      )}
+
       <section className="mt-4 rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
         <p>{isOfflineCached ? 'Study content is ready offline.' : 'Offline access has not been confirmed.'}</p>
         {isOnline === false && <p className="text-muted-foreground">You’re currently offline.</p>}
@@ -264,7 +301,7 @@ export function BackupDrawer({
           Clear all progress
         </button>
         <div id={`${id}-confirm`} hidden={!confirmReset} className="mt-3 rounded-xl border border-border-subtle bg-surface-elevated p-3">
-          <p className="text-sm">Delete all answers, review schedules, bookmarks, and completion checkmarks on this device?</p>
+          <p className="text-sm">Delete all answers, review schedules, bookmarks, completion checkmarks, and your exam date on this device?</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
               ref={cancelClearRef}

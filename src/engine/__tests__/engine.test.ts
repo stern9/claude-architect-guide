@@ -36,6 +36,7 @@ import {
   evaluateAnswer,
   exportProgressBackup,
   exportProgressJson,
+  examResultId,
   finalizeExamSession,
   formatBackupImportError,
   getEarlierMissedTaskIds,
@@ -148,7 +149,10 @@ const result: ExamResult = {
   domainBreakdown: { [DOMAINS[0].id]: { correct: 1, total: 1 } },
 };
 
-const emptyExamProgress = { examDraft: null, examResults: [], checkpointReleased: false };
+const emptyExamProgress = {
+  examDraft: null, examResults: [], checkpointReleased: false,
+  sprint: null, sprintDoneStepIds: [], openedBriefIds: [],
+};
 
 const taskIds = [7, 5, 6, 6, 6].flatMap((count, domain) =>
   Array.from({ length: count }, (_, index) => `${domain + 1}.${index + 1}`),
@@ -1132,13 +1136,21 @@ describe('offline progress', () => {
     expect((await loadAllProgress()).examDraft).toEqual(draft);
     const answered = attempt(draft.attemptIds['question-1'], undefined, { mode: 'checkpoint', guessed: false });
     const state = scheduleTaskReview(undefined, answered.taskId, 'good', now);
-    const completion = { attempts: [answered], fsrsUpdates: [state], result, releaseCheckpoint: true };
-    for (const progress of await Promise.all([finalizeExamSession(completion), finalizeExamSession(completion)])) {
-      expect(progress).toMatchObject({
+    const recorded = { ...result, id: examResultId(draft) };
+    const completion = {
+      expected: draft,
+      baseRevision: 0,
+      build: () => ({ attempts: [answered], fsrsUpdates: [state], result }),
+    };
+    const outcomes = await Promise.all([finalizeExamSession(completion), finalizeExamSession(completion)]);
+    expect(outcomes.map(({ status }) => status).sort()).toEqual(['already-committed', 'committed']);
+    for (const outcome of outcomes) {
+      expect(outcome).toMatchObject({ result: recorded });
+      expect(outcome.progress).toMatchObject({
         attempts: [answered],
         fsrsByTask: { [state.taskId]: state },
         examDraft: null,
-        examResults: [result],
+        examResults: [recorded],
         checkpointReleased: true,
       });
     }
@@ -1147,10 +1159,12 @@ describe('offline progress', () => {
     const nextReview = scheduleTaskReview(state, state.taskId, 'again', tomorrow);
     await saveExamDraft(nextDraft);
     await saveTaskFsrs(nextReview);
-    expect(await finalizeExamSession(completion)).toMatchObject({
+    const retried = await finalizeExamSession(completion);
+    expect(retried).toMatchObject({ status: 'already-committed', result: recorded });
+    expect(retried.progress).toMatchObject({
       examDraft: nextDraft,
       fsrsByTask: { [state.taskId]: nextReview },
-      examResults: [result],
+      examResults: [recorded],
     });
     await saveExamDraft(null);
     expect((await loadAllProgress()).examDraft).toBeNull();
@@ -1162,10 +1176,8 @@ describe('offline progress', () => {
     const answered = attempt(draft.attemptIds['question-1'], undefined, { mode: 'checkpoint' });
     const state = scheduleTaskReview(undefined, answered.taskId, 'good', now);
     await expect(finalizeExamSession({
-      attempts: [answered],
-      fsrsUpdates: [state, { ...state, taskId: undefined! }],
-      result,
-      releaseCheckpoint: true,
+      expected: draft,
+      build: () => ({ attempts: [answered], fsrsUpdates: [state, { ...state, taskId: undefined! }], result }),
     })).rejects.toMatchObject({ name: 'DataError' });
     expect(await loadAllProgress()).toEqual(previous);
   });

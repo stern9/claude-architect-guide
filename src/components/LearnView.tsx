@@ -43,6 +43,9 @@ interface LearnViewProps {
   onToggleLabCompleted: (labId: string) => void;
   onToggleLabStep: (labId: string, stepIndex: number) => void;
   onPracticeScenario: (scenarioIds: ScenarioId[]) => void;
+  /** Deep link from the 7-Day Sprint: expand and scroll to this lab once. */
+  focusLabId?: string | null;
+  onFocusLabHandled?: () => void;
 }
 
 const DOMAIN_FILTER_LABELS: Record<DomainId, string> = {
@@ -75,9 +78,23 @@ export function LearnView({
   onToggleLabCompleted,
   onToggleLabStep,
   onPracticeScenario,
+  focusLabId = null,
+  onFocusLabHandled,
 }: LearnViewProps) {
-  // All 4 laptop labs start collapsed per calm UX spec
-  const [expandedLabIds, setExpandedLabIds] = useState<string[]>([]);
+  // All 4 laptop labs start collapsed per calm UX spec (unless deep-linked)
+  const [expandedLabIds, setExpandedLabIds] = useState<string[]>(() =>
+    focusLabId ? [focusLabId] : [],
+  );
+
+  useEffect(() => {
+    if (!focusLabId || subTab !== 'labs') return;
+    setExpandedLabIds((prev) => (prev.includes(focusLabId) ? prev : [...prev, focusLabId]));
+    const raf = window.requestAnimationFrame(() => {
+      document.getElementById(`lab-section-${focusLabId}`)?.scrollIntoView({ block: 'start' });
+      onFocusLabHandled?.();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusLabId, subTab, onFocusLabHandled]);
   const tabRefs = useRef<Record<LearnSubTab, HTMLButtonElement | null>>({
     lessons: null,
     scenarios: null,
@@ -490,7 +507,11 @@ export function LearnView({
               const panelId = `lab-panel-${lab.id}`;
 
               return (
-                <section key={lab.id} className="py-2">
+                <section
+                  key={lab.id}
+                  id={`lab-section-${lab.id}`}
+                  className="scroll-mt-4 py-2"
+                >
                   {/* Valid Heading OUTSIDE Button (NEVER h2 inside button!) */}
                   <h2 className="text-base font-semibold text-foreground">
                     <button

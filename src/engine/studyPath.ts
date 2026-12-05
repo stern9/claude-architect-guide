@@ -196,7 +196,8 @@ export function selectTodayHero(input: TodayHeroInput): TodayHeroRecommendation 
     readiness, momentum, dueTasks, allBriefs, pool, now = new Date(),
   } = input;
   if (examDraft !== null) {
-    const label = examDraft.mode === 'mock' ? 'Resume simulation' : 'Resume checkpoint';
+    const label = examDraft.mode === 'mock' ? 'Resume simulation'
+      : examDraft.mode === 'fixed-mock' ? 'Resume mock exam' : 'Resume checkpoint';
     return { kind: 'resume-exam', title: label, primary: { kind: 'resume-exam', label, mode: examDraft.mode }, secondary: null };
   }
 

@@ -1568,7 +1568,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
     options: [
       {
         id: 'A',
-        text: 'Remove the paths frontmatter so the handler rule is loaded into every session in the project',
+        text: 'Remove the paths frontmatter so the handler rule loads into every session in the project',
         isCorrect: false,
         rationale: 'It matches nested files only by giving up conditional loading entirely.',
         trapIfWrong: 'wrong-layer-or-scope',
@@ -1581,7 +1581,7 @@ export const DOMAIN_3_4_5_EXTRA_QUESTIONS: QuestionItem[] = [
       },
       {
         id: 'C',
-        text: 'Copy the rule into a CLAUDE.md placed in each handler subfolder that exists in the repository',
+        text: 'Copy the rule into a CLAUDE.md placed in each handler subfolder in the repository',
         isCorrect: false,
         rationale: 'Copies drift and every new subfolder must be remembered.',
         trapIfWrong: 'wrong-layer-or-scope',

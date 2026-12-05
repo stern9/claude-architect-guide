@@ -29,6 +29,9 @@ import {
 import { V2_PRACTICE_D1_D2 } from './v2-practice-d1-d2';
 import { V2_PRACTICE_D3_D5 } from './v2-practice-d3-d5';
 import { V2_SEALED_CHECKPOINT } from './v2-sealed-checkpoint';
+import { FIXED_MOCKS, type FixedMockForm } from './mock-exams';
+
+export { FIXED_MOCKS, getFixedMock, orderFixedMockQuestions, type FixedMockForm, type FixedMockId } from './mock-exams';
 
 const ALL_DEEP_DIVES = {
   ...DOMAIN_1_2_DEEP_DIVES,
@@ -64,14 +67,46 @@ export const SEALED_QUESTIONS: QuestionItem[] = V2_SEALED_CHECKPOINT.map(
   (question) => ({ ...question, pool: 'sealed' }),
 );
 
+/** Practice + sealed checkpoint items (the slot-manifest bank). Fixed mock forms are separate. */
 export const ALL_QUESTIONS: QuestionItem[] = [...PRACTICE_QUESTIONS, ...SEALED_QUESTIONS];
 
+/** Every fixed mock-exam item (pool 'mock'), across both forms. */
+export const MOCK_QUESTIONS: QuestionItem[] = FIXED_MOCKS.flatMap(({ questions }) => questions);
+
 export const QUESTIONS_BY_ID: ReadonlyMap<string, QuestionItem> = new Map(
-  ALL_QUESTIONS.map((question) => [question.id, question]),
+  [...ALL_QUESTIONS, ...MOCK_QUESTIONS].map((question) => [question.id, question]),
 );
 
-export function practicePool({ checkpointReleased }: { checkpointReleased?: boolean }): QuestionItem[] {
-  return checkpointReleased ? [...PRACTICE_QUESTIONS, ...SEALED_QUESTIONS] : PRACTICE_QUESTIONS;
+export interface PracticePoolOptions {
+  checkpointReleased?: boolean;
+  /** Fixed mock forms submitted at least once; only their items may join practice. */
+  releasedMockFormIds?: readonly string[];
+}
+
+/**
+ * Pure pool builder (exported for tests). Sealed checkpoint items join only after
+ * release; a fixed mock form's items join only after that form has been submitted.
+ */
+export function buildPracticePool(
+  sources: { practice: QuestionItem[]; sealed: QuestionItem[]; mocks: readonly FixedMockForm[] },
+  { checkpointReleased, releasedMockFormIds = [] }: PracticePoolOptions,
+): QuestionItem[] {
+  const releasedMocks = sources.mocks
+    .filter(({ id }) => releasedMockFormIds.includes(id))
+    .flatMap(({ questions }) => questions);
+  if (!checkpointReleased && releasedMocks.length === 0) return sources.practice;
+  return [
+    ...sources.practice,
+    ...(checkpointReleased ? sources.sealed : []),
+    ...releasedMocks,
+  ];
+}
+
+export function practicePool(options: PracticePoolOptions): QuestionItem[] {
+  return buildPracticePool(
+    { practice: PRACTICE_QUESTIONS, sealed: SEALED_QUESTIONS, mocks: FIXED_MOCKS },
+    options,
+  );
 }
 
 export function getQuestionById(id: string): QuestionItem | undefined {

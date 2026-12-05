@@ -4,7 +4,7 @@ export {
 } from './scoring';
 export * from './fsrs';
 export {
-  buildColdCheckpoint, buildDueReviewQueue, buildExamSimulation, buildLessonCheck, buildScenarioSprint,
+  buildColdCheckpoint, buildDueReviewQueue, buildFixedMockExam, buildExamSimulation, buildLessonCheck, buildScenarioSprint,
   buildSmartQueue, buildTrapDrill, practicePool,
   type ExamQuestionSet, type ExamSimulationOptions,
 } from './queue';
@@ -16,3 +16,5 @@ export {
 } from './readiness';
 export * from './storage';
 export * from './studyPath';
+export * from './sprint';
+export { buildFinalizeArtifacts } from './examFinalize';

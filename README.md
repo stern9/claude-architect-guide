@@ -13,6 +13,19 @@ A phone-first, offline-capable study guide and active-recall trainer for the **C
 - **8 Drift Radar Cards:** Side-by-side alerts where **Exam Guide v1.1** differs from **live Claude Code / API behavior** (`Task` vs `Agent`, `allowed-tools`, `.claude/commands/`, forced `tool_choice` on newer models, `output_config.format`, MCP Tool Search, built-in `Grep`/`Glob`, `--bare`).
 - **Offline-First Static PWA:** Zero backend, zero login. Progress lives in IndexedDB with FSRS-5 spaced repetition, honest `Ready (cold)` / `Ready (retained)` exam readiness, and 1-tap JSON backup/restore (v1 & v2).
 
+## 7-Day Sprint
+
+For candidates with a week or less to go. On first launch the Today tab asks **"How long until your exam?"** (default: 6 days from today at 16:00; change it later from Settings, or choose *I'm not on a 7-day sprint* to keep the regular study path).
+
+- **Day N of 7:** the exam is Day 7. Today shows the day's theme, a countdown, a 7-day strip (tap to preview any day), and an ordered checklist. Each step has a one-line why, a time estimate, and a button that deep-links to the exact screen (a domain's lessons, a lab, a mock, the Cold Checkpoint, Mistake Patterns, the fact sheet, drift cards, or an external page).
+- **Auto-ticks:** steps complete themselves when the app can tell (mock submitted, checkpoint taken, every lesson in a domain opened, lab marked done); everything else has a *Mark done* tick.
+- **Late start:** with fewer than 7 days left, the remaining plan days are merged and only must-do steps are kept. If no full study day is left before the 48-hour planning deadline, Today shows a banner from the start with the exact planning deadline ("Plan to decide by …" or "Your 48-hour planning target has passed") and the official cut-offs below it. The same banner appears whenever the time left before the deadline is shorter than the unfinished steps listed up to the decision, and the Cold Checkpoint and go/no-go then move to the top of that day's list.
+- **Fixed mocks:** *Mock Exam A* (Day 1, cold) and *Mock Exam B* (Day 6) are fixed 60-question forms, kept out of every practice pool until submitted. Once started, a fixed mock can be resumed or ended and submitted (blank answers count as wrong) but not discarded. Only the first sitting counts toward readiness; retakes are allowed but are not predictive.
+- **Go/No-go:** a heuristic card from the Cold Checkpoint (≥26 Go · 22–25 Go only if Domain 1 first-try accuracy ≥80% and labs done · <22 reschedule). The checkpoint and card are placed on the latest study day whose local 14:00 is at or before the displayed **48-hour planning target** (Day 5 for most afternoon exams, Day 4 for most morning exams). In the 22–25 band the card shows **Pending** while labs are outstanding, links them and shows the time left until the planning deadline. The target is safe for both delivery modes; the official cut-offs (Pearson, updated 2026-12-04) are 48 hours for test-centre and 1 hour for online (OnVUE) appointments, so always check your booking confirmation. Rescheduling keeps your booked price; switching delivery mode means cancelling and rebooking at the current price.
+- **How to use this app:** a 2-minute in-app guide (the **?** button on Today, highlighted as *New here?* until your first answer) covering the daily routine, where each tab's content lives, the five rules that keep scores honest, and backups.
+- **Free study** opens the regular Today view without the daily cap; **Exam tips** and the **Must-memorize fact sheet** (Review tab) are always one tap away.
+- Edit the plan in [`src/data/sprint-plan.ts`](src/data/sprint-plan.ts). Sprint settings, ticks, and opened lessons are included in backups.
+
 ## Exam Snapshot (`CCAR-F` v1.1)
 
 | Attribute | Value |
@@ -60,7 +73,8 @@ Full chronicle: [`docs/BUILD_STORY.md`](docs/BUILD_STORY.md) · Coverage audit: 
 ```bash
 npm install
 npm run dev -- --host   # local LAN preview (HTTP: no offline SW cache)
-npm run check           # typecheck + 58 Vitest tests + content/copy/UI gates
+npm run check           # typecheck + Vitest tests + content gates + the four fixed-mock part validators + UI gate
+npm run check:guide -- <path to Exam Guide v1.1 text>   # optional: verify mock guide excerpts verbatim
 npm run build           # production static PWA in dist/
 ```
 

@@ -564,7 +564,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       wrong(
         'C',
-        'Let the search subagents exchange results directly, so they can avoid duplicates themselves.',
+        'Let the search subagents exchange results directly, so they can avoid duplicates.',
         'wrong-layer-or-scope',
         'Direct exchange bypasses the coordinator and still leaves nobody assigned to regulators or clinical journals.',
       ),
@@ -1152,7 +1152,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       right(
         'D',
-        "Move the skill folder into the repository's .claude/skills/ directory, and commit it.",
+        "Move the skill folder into the repository's .claude/skills/ directory, and commit it to version control.",
         'Only the sharing requirement is unmet, and a project-scoped skill in version control reaches everyone who clones.',
       ),
     ],
@@ -1323,7 +1323,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       right(
         'B',
-        'Limit per-file passes to local findings, and add one cross-file integration pass.',
+        'Limit per-file passes to local findings, and add one cross-file integration pass for data flow.',
         'Local passes stay focused, and a dedicated integration pass owns the conclusions that span files.',
       ),
       wrong(
@@ -1404,7 +1404,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
     options: [
       right(
         'A',
-        'Switch off the performance category until its criteria are refined, and keep the other three.',
+        'Switch off the performance category until its criteria are refined, and keep the other three running.',
         'Removing the one noisy category restores trust in the accurate ones while its criteria are being improved.',
       ),
       wrong(
@@ -1514,7 +1514,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       wrong(
         'B',
-        'Add an "other" value to channel, with a channel_detail string that describes the route.',
+        'Add an "other" value to channel, with a channel_detail string that names the route.',
         'wrong-layer-or-scope',
         'The channel enum already has "other" and a detail field, so this changes nothing.',
       ),
@@ -1612,7 +1612,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       right(
         'B',
-        'Keep a case-facts block outside the summary: exact amounts and dates, tagged verified or claimed.',
+        'Keep a case-facts block outside the summary: exact amounts and dates, each tagged verified or claimed.',
         'A persistent block outside summarized history keeps amounts and dates verbatim, and source tags keep claims apart from records.',
       ),
       wrong(
@@ -1671,7 +1671,7 @@ export const V2_SEALED_CHECKPOINT: QuestionItem[] = [
       ),
       wrong(
         'E',
-        'Approve the credit under the owner-occupier rule, and record that assumption in the notes.',
+        'Approve the credit under the owner-occupier rule, and note that assumption.',
         'uncalibrated-proxy-or-metric',
         'The caller has never occupied the house, so stretching the rule invents policy, and a note does not authorize it.',
       ),

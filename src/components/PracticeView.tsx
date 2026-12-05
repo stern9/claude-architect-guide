@@ -13,20 +13,31 @@ import {
   ChevronRight,
   Clock,
   Play,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import {
   SCENARIOS,
   type AttemptRecord,
   type ExamDraft,
+  type ExamResult,
   type FlipPair,
   type QuestionItem,
   type ScenarioId,
 } from '../types/content';
 import { UI_COPY } from '../copy';
-import { ALL_FLIP_PAIRS, getQuestionById } from '../data';
-import { buildScenarioSprint, type CheckpointSummary } from '../engine';
-import { formatTimer, getDomainMeta, getScenarioMeta } from './formatters';
+import { ALL_FLIP_PAIRS, FIXED_MOCKS, getQuestionById } from '../data';
+import {
+  buildScenarioSprint,
+  getFixedMockResults,
+  type CheckpointSummary,
+} from '../engine';
+import {
+  formatTimer,
+  getDomainMeta,
+  getExamTitle,
+  getScenarioMeta,
+} from './formatters';
 
 export type PracticeSubView = 'menu' | 'flips' | 'sprint' | 'saved';
 
@@ -44,6 +55,8 @@ interface PracticeViewProps {
   canStartCheckpoint: boolean;
   onResumeExam: () => void;
   onDiscardExamDraft: (releaseCheckpoint?: boolean) => void;
+  /** Fixed mocks: end the sitting now and score the saved answers (no discard). */
+  onEndAndSubmitExamDraft: () => void;
   onStartSmartQueue: () => void;
   onLaunchFlipPair: (pair: FlipPair) => void;
   onStartScenarioSprint: (scenarioIds: ScenarioId[]) => void;
@@ -51,6 +64,16 @@ interface PracticeViewProps {
   onStartColdCheckpoint: () => void;
   onStartSavedReview: (questions: QuestionItem[]) => void;
   onToggleFlag: (questionId: string) => void;
+  examResults: ExamResult[];
+  onStartFixedMock: (formId: string) => void;
+  onReviewExamResult: (resultId: string) => void;
+}
+
+function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 function isOutsideDialog(event: PointerEvent<HTMLDialogElement>): boolean {
@@ -93,6 +116,7 @@ export function PracticeView({
   canStartCheckpoint,
   onResumeExam,
   onDiscardExamDraft,
+  onEndAndSubmitExamDraft,
   onStartSmartQueue,
   onLaunchFlipPair,
   onStartScenarioSprint,
@@ -100,6 +124,9 @@ export function PracticeView({
   onStartColdCheckpoint,
   onStartSavedReview,
   onToggleFlag,
+  examResults,
+  onStartFixedMock,
+  onReviewExamResult,
 }: PracticeViewProps) {
   const discardDialogTitleId = useId();
   const discardDialogRef = useRef<HTMLDialogElement>(null);
@@ -512,6 +539,7 @@ export function PracticeView({
     examDraft !== null && examDraft.mode !== 'mock';
   const checkpointBlockedByDraft =
     examDraft !== null && examDraft.mode !== 'checkpoint';
+  const draftTitle = examDraft ? getExamTitle(examDraft) : '';
 
   return (
     <div className="space-y-4 px-4 pt-safe pb-nav-clearance">
@@ -535,9 +563,7 @@ export function PracticeView({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold tracking-wide text-accent uppercase">
-              {examDraft.mode === 'checkpoint'
-                ? 'Cold Checkpoint in progress'
-                : 'Exam Simulation in progress'}
+              {draftTitle} in progress
             </span>
             <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-foreground">
               <Clock aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
@@ -569,6 +595,8 @@ export function PracticeView({
                 const dialog = discardDialogRef.current;
                 if (dialog && !dialog.open) {
                   dialog.showModal();
+                } else if (examDraft.mode === 'fixed-mock') {
+                  onEndAndSubmitExamDraft();
                 } else {
                   onDiscardExamDraft(examDraft.mode === 'checkpoint');
                 }
@@ -577,7 +605,11 @@ export function PracticeView({
             >
               <Trash2 aria-hidden="true" className="h-4 w-4" />
               <span>
-                {examDraft.mode === 'checkpoint' ? 'End checkpoint' : 'Discard draft'}
+                {examDraft.mode === 'checkpoint'
+                  ? 'End checkpoint'
+                  : examDraft.mode === 'fixed-mock'
+                    ? 'End and submit'
+                    : 'Discard draft'}
               </span>
             </button>
           </div>
@@ -693,17 +725,154 @@ export function PracticeView({
         >
           Full exams
         </h2>
+        {FIXED_MOCKS.map((form) => {
+          const { first, latest, count } = getFixedMockResults(
+            examResults,
+            form.id,
+          );
+          const inProgress =
+            examDraft?.mode === 'fixed-mock' && examDraft.formId === form.id;
+          const blockedByDraft = examDraft !== null && !inProgress;
+          const ready = form.questions.length > 0;
+          const scenarioLine = form.scenarios
+            .map((id) => {
+              const sc = getScenarioMeta(id);
+              return `S${sc.number} ${sc.shortTitle}`;
+            })
+            .join(' · ');
+          const statusChip = inProgress
+            ? { text: 'In progress', className: 'border-accent text-accent' }
+            : first
+              ? {
+                  text: first.unscored
+                    ? `Unscored · ${formatShortDate(first.completedAt)}`
+                    : `${first.correctCount}/${first.totalQuestions} · ${formatShortDate(first.completedAt)}`,
+                  className: 'border-success text-success',
+                }
+              : ready
+                ? { text: 'Not started', className: 'border-border-strong text-secondary' }
+                : { text: 'Coming soon', className: 'border-border-strong text-muted-foreground' };
+
+          return (
+            <div
+              key={form.id}
+              className="rounded-2xl border border-border-subtle bg-surface p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-foreground">
+                  {form.title}
+                </h3>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold ${statusChip.className}`}
+                >
+                  {first && !inProgress && (
+                    <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    <span className="sr-only">Status: </span>
+                    {statusChip.text}
+                  </span>
+                </span>
+              </div>
+              <p className="mt-1 text-sm leading-snug text-secondary">
+                {UI_COPY.activities.fixedMocks.guidance}
+              </p>
+              <p className="mt-1 font-mono text-xs text-muted-foreground">
+                {ready ? form.questions.length : 60} questions · 120 min ·{' '}
+                {scenarioLine}
+              </p>
+              {count > 1 && latest && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Latest retake: {latest.correctCount}/{latest.totalQuestions} on{' '}
+                  {formatShortDate(latest.completedAt)} (first try is the one that counts).
+                </p>
+              )}
+              {first?.unscored && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Your first sitting was cut short by a content update that retired some of its
+                  questions, so it is unscored and doesn&apos;t count for readiness. Later attempts
+                  are practice-only.
+                </p>
+              )}
+
+              {!ready ? (
+                <p className="mt-3 rounded-xl border border-border-subtle bg-canvas p-3 text-xs leading-relaxed text-secondary">
+                  This form&apos;s questions are still being added. It will
+                  appear here as soon as they are ready.
+                </p>
+              ) : inProgress ? (
+                <button
+                  type="button"
+                  onClick={onResumeExam}
+                  className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
+                >
+                  <Play aria-hidden="true" className="h-4 w-4 fill-current" />
+                  <span>Resume {form.title}</span>
+                </button>
+              ) : first ? (
+                <div className="mt-3 space-y-2">
+                  <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+                    <button
+                      type="button"
+                      disabled={!first.answers}
+                      onClick={() => onReviewExamResult(first.id)}
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+                    >
+                      <span>Review answers</span>
+                      <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={blockedByDraft}
+                      onClick={() => onStartFixedMock(form.id)}
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border-subtle bg-canvas px-4 py-2.5 text-sm font-semibold text-secondary transition-colors hover:border-border-strong hover:text-foreground disabled:opacity-50"
+                    >
+                      <RotateCcw aria-hidden="true" className="h-4 w-4" />
+                      <span>Retake</span>
+                    </button>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {blockedByDraft
+                      ? 'Finish or end the exam in progress above to retake.'
+                      : 'Retake — scores after the first attempt are not predictive.'}
+                  </p>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={blockedByDraft}
+                  onClick={() => onStartFixedMock(form.id)}
+                  className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-border-strong bg-surface-elevated px-4 py-2.5 text-sm font-semibold text-accent transition-colors hover:text-foreground disabled:opacity-50"
+                >
+                  <span>
+                    {blockedByDraft
+                      ? 'Finish or end the exam in progress above first'
+                      : `Start ${form.title}`}
+                  </span>
+                  {!blockedByDraft && (
+                    <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })}
+
         <div className="rounded-2xl border border-border-subtle bg-surface p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-base font-semibold text-foreground">
               {UI_COPY.activities.examSimulation.title}
             </h3>
             <span className="font-mono text-xs text-muted-foreground">
-              60 questions · 120 min · 4 scenarios
+              60 questions · 120 min · randomized
             </span>
           </div>
           <p className="mt-1 text-sm leading-snug text-secondary">
             {UI_COPY.activities.examSimulation.guidance}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Drawn from the practice pool, so repeat runs reuse items — best
+            for pacing practice.
           </p>
           <button
             type="button"
@@ -717,7 +886,7 @@ export function PracticeView({
               {examDraft?.mode === 'mock'
                 ? 'Resume Exam Simulation'
                 : simulationBlockedByDraft
-                  ? 'Finish or end the Cold Checkpoint above first'
+                  ? 'Finish or end the exam in progress above first'
                   : 'Start Exam Simulation'}
             </span>
             {!simulationBlockedByDraft && (
@@ -789,7 +958,7 @@ export function PracticeView({
                   {examDraft?.mode === 'checkpoint'
                     ? 'Resume Cold Checkpoint'
                     : checkpointBlockedByDraft
-                      ? 'Finish or discard Exam Simulation above first'
+                      ? 'Finish or end the exam in progress above first'
                       : !canStartCheckpoint
                         ? 'Cold Checkpoint unavailable'
                         : 'Start Cold Checkpoint'}
@@ -819,12 +988,16 @@ export function PracticeView({
         >
           {examDraft?.mode === 'checkpoint'
             ? 'End the Cold Checkpoint?'
-            : 'Discard active exam draft?'}
+            : examDraft?.mode === 'fixed-mock'
+              ? `End and submit ${draftTitle}?`
+              : `Discard this ${draftTitle} draft?`}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-secondary">
           {examDraft?.mode === 'checkpoint'
             ? 'This uses your one cold attempt. The 30 questions move into practice unscored.'
-            : 'Your unfinished answers in this Exam Simulation will be permanently discarded without scoring.'}
+            : examDraft?.mode === 'fixed-mock'
+              ? `Your saved answers are scored now and unanswered questions count as wrong. This is your scored first sitting of ${draftTitle}; a started fixed mock can't be discarded.`
+              : 'Your unfinished answers in this Exam Simulation will be permanently discarded without scoring.'}
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button
@@ -839,13 +1012,16 @@ export function PracticeView({
             type="button"
             onClick={() => {
               discardDialogRef.current?.close();
-              onDiscardExamDraft(examDraft?.mode === 'checkpoint');
+              if (examDraft?.mode === 'fixed-mock') onEndAndSubmitExamDraft();
+              else onDiscardExamDraft(examDraft?.mode === 'checkpoint');
             }}
             className="min-h-11 rounded-xl bg-danger px-3 py-2 text-sm font-semibold text-accent-foreground transition-colors hover:brightness-105"
           >
             {examDraft?.mode === 'checkpoint'
               ? "End checkpoint (can't retake)"
-              : 'Discard'}
+              : examDraft?.mode === 'fixed-mock'
+                ? 'End and submit'
+                : 'Discard'}
           </button>
         </div>
       </dialog>

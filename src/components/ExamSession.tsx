@@ -22,16 +22,23 @@ import {
 } from 'lucide-react';
 import {
   DOMAINS,
+  SCENARIOS,
   type ExamDraft,
   type ExamResult,
   type QuestionItem,
   type QuestionOption,
 } from '../types/content';
 import { getQuestionById } from '../data';
-import type { ExamDraftScore, OptionId } from '../engine';
+import { scaledStyleScore, type ExamDraftScore, type OptionId } from '../engine';
 import { CitationList } from './CitationList';
 import { InlineCodeText } from './InlineCodeText';
-import { formatPace, formatTimer, getScenarioMeta } from './formatters';
+import {
+  formatPace,
+  formatSelectLabel,
+  formatTimer,
+  getExamTitle,
+  getScenarioMeta,
+} from './formatters';
 
 export interface FinalizedExamPayload {
   result: ExamResult;
@@ -43,9 +50,12 @@ interface ExamSessionProps {
   initialDraft: ExamDraft;
   initialFinalized?: FinalizedExamPayload | null;
   onSaveDraft: (draft: ExamDraft) => Promise<void> | void;
-  onFinalize: (draft: ExamDraft) => Promise<FinalizedExamPayload>;
+  /** Storage scores its authoritative copy of the sitting and returns the persisted result. */
+  onFinalize: (draft: ExamDraft, options?: { timedOut?: boolean }) => Promise<FinalizedExamPayload>;
   onOpenTaskBrief: (taskId: string) => void;
   onExit: () => void;
+  /** A fixed mock form that was already submitted before this attempt. */
+  isRetake?: boolean;
 }
 
 type NavigatorFilter = 'all' | 'flagged' | 'unanswered';
@@ -115,6 +125,7 @@ export function ExamSession({
   onFinalize,
   onOpenTaskBrief,
   onExit,
+  isRetake = false,
 }: ExamSessionProps) {
   const instanceId = useId();
   const reviewDialogTitleId = `${instanceId}-review-dialog-title`;
@@ -172,9 +183,10 @@ export function ExamSession({
   );
   const question = questions[safeIndex];
 
-  const examTitle =
-    draft.mode === 'checkpoint' ? 'Cold Checkpoint' : 'Exam Simulation';
-  const examTimeLimitLabel = draft.mode === 'checkpoint' ? '60:00' : '120:00';
+  const examTitle = getExamTitle(draft);
+  const examTimeLimitLabel = formatTimer(
+    Math.max(0, Date.parse(draft.deadlineAt) - Date.parse(draft.startedAt)),
+  );
 
   const commitDraft = useCallback(
     (nextDraft: ExamDraft) => {
@@ -199,7 +211,14 @@ export function ExamSession({
       }
 
       try {
-        const payload = await onFinalize(targetDraft);
+        const payload = await onFinalize(targetDraft, { timedOut: fromTimeout });
+        // Review exactly what was recorded, which may include answers saved before a reload.
+        const { answers, flags } = payload.result;
+        if (answers) {
+          const recorded = { ...latestDraftRef.current, answers, flags: flags ?? latestDraftRef.current.flags };
+          latestDraftRef.current = recorded;
+          setDraft(recorded);
+        }
         setFinalized(payload);
         window.scrollTo({ top: 0, behavior: 'instant' });
       } catch (err) {
@@ -403,9 +422,26 @@ export function ExamSession({
         ? getCheckpointBand(score.correctCount)
         : null;
     const simulationPassed =
-      draft.mode === 'mock' &&
+      draft.mode !== 'checkpoint' &&
       score.correctCount >= 51 &&
       result.durationMs <= 120 * 60 * 1000;
+    const scaled = scaledStyleScore(score.correctCount, totalCount);
+    const scenarioBreakdown = (
+      draft.drawnScenarios.length > 0
+        ? draft.drawnScenarios
+        : SCENARIOS.map(({ id }) => id)
+    )
+      .map((scenarioId) => {
+        const items = score.perQuestion.filter(
+          (item) => item.question.scenarioId === scenarioId,
+        );
+        return {
+          scenario: getScenarioMeta(scenarioId),
+          correct: items.filter((item) => item.isCorrect).length,
+          total: items.length,
+        };
+      })
+      .filter(({ total }) => total > 0);
 
     const indexedQuestions = score.perQuestion.map((item, idx) => ({
       ...item,
@@ -425,9 +461,7 @@ export function ExamSession({
         <div className="mx-auto max-w-prose divide-y divide-border-subtle">
           <header className="py-5">
             <p className="text-xs font-semibold tracking-wider text-accent uppercase">
-              {draft.mode === 'checkpoint'
-                ? 'Cold Checkpoint Complete'
-                : 'Exam Simulation Complete'}
+              {examTitle} complete
             </p>
             <h1
               ref={resultsHeadingRef}
@@ -444,11 +478,23 @@ export function ExamSession({
                 Time expired — your saved answers were submitted automatically.
               </p>
             )}
+            {isRetake && (
+              <p className="mt-2 rounded-xl border border-border-subtle bg-surface p-3 text-sm leading-relaxed text-secondary">
+                <strong className="font-semibold text-foreground">Retake.</strong>{' '}
+                Scores after the first attempt are not predictive — you have
+                seen these questions before. Use this run to review, not to
+                judge readiness.
+              </p>
+            )}
           </header>
 
           {/* Score, Duration, and Checkpoint Band / Simulation Benchmark */}
           <section className="space-y-4 py-5">
-            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <dl
+              className={`grid grid-cols-2 gap-4 ${
+                checkpointBand ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+              }`}
+            >
               <div>
                 <dt className="text-xs text-muted-foreground">Score</dt>
                 <dd className="mt-0.5 font-mono text-2xl font-bold text-foreground">
@@ -472,6 +518,20 @@ export function ExamSession({
                 </dd>
               </div>
 
+              {!checkpointBand && (
+                <div>
+                  <dt className="text-xs text-muted-foreground">
+                    Scaled-style score
+                  </dt>
+                  <dd className="mt-0.5 font-mono text-2xl font-bold text-foreground">
+                    {scaled}
+                  </dd>
+                  <dd className="text-xs text-muted-foreground">
+                    Illustrative linear conversion
+                  </dd>
+                </div>
+              )}
+
               {checkpointBand ? (
                 <div className="col-span-2 sm:col-span-1">
                   <dt className="text-xs text-muted-foreground">
@@ -487,7 +547,7 @@ export function ExamSession({
                   </dd>
                 </div>
               ) : (
-                <div className="col-span-2 sm:col-span-1">
+                <div>
                   <dt className="text-xs text-muted-foreground">
                     Readiness benchmark
                   </dt>
@@ -506,6 +566,16 @@ export function ExamSession({
                 </div>
               )}
             </dl>
+
+            {!checkpointBand && (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                The scaled-style number is an illustrative linear conversion
+                onto 100–1000; Anthropic does not publish how raw answers map
+                to its scale. The official passing score is 720 on
+                Anthropic&apos;s scale. This app uses a separate practice
+                target of 51/60.
+              </p>
+            )}
 
             {checkpointBand && (
               <div className="rounded-xl border border-border-subtle bg-surface p-3.5 text-sm leading-relaxed text-secondary">
@@ -556,6 +626,33 @@ export function ExamSession({
               })}
             </ul>
           </section>
+
+          {/* Scenario Breakdown */}
+          {scenarioBreakdown.length > 0 && (
+            <section className="space-y-3 py-5">
+              <h2 className="text-lg font-semibold text-foreground">
+                Scenario breakdown
+              </h2>
+              <ul role="list" className="divide-y divide-border-subtle">
+                {scenarioBreakdown.map(({ scenario, correct, total }) => (
+                  <li
+                    key={scenario.id}
+                    className="flex items-center justify-between gap-2 py-2.5 text-sm"
+                  >
+                    <span className="min-w-0 text-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
+                        S{scenario.number}
+                      </span>{' '}
+                      {scenario.title}
+                    </span>
+                    <span className="shrink-0 font-mono text-xs font-semibold text-foreground">
+                      {correct}/{total} ({Math.round((correct / total) * 100)}%)
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* Filterable Per-Question Review */}
           <section className="space-y-3 py-5">
@@ -633,8 +730,10 @@ export function ExamSession({
                             Q {item.originalNumber} · S{sc.number}{' '}
                             {sc.shortTitle} · Lesson {item.question.taskId}
                           </span>
-                          {item.question.selectCount === 2 && (
-                            <span className="text-accent">Select TWO</span>
+                          {item.question.selectCount > 1 && (
+                            <span className="text-accent">
+                              {formatSelectLabel(item.question.selectCount)}
+                            </span>
                           )}
                           {item.wasFlagged && (
                             <span className="text-accent">⚑ Flagged</span>
@@ -911,14 +1010,9 @@ export function ExamSession({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            {question.selectCount === 2 && (
+            {question.selectCount > 1 && (
               <span className="inline-flex items-center rounded-lg border border-accent bg-surface-elevated px-2.5 py-1 font-mono text-xs font-bold text-accent">
-                Select TWO
-              </span>
-            )}
-            {question.selectCount > 2 && (
-              <span className="inline-flex items-center rounded-lg border border-accent bg-surface-elevated px-2.5 py-1 font-mono text-xs font-bold text-accent">
-                Select {question.selectCount}
+                {formatSelectLabel(question.selectCount)}
               </span>
             )}
             {isFlagged && (
@@ -983,9 +1077,7 @@ export function ExamSession({
               id={selectHintId}
               className="mt-1.5 text-sm font-medium text-accent"
             >
-              {question.selectCount === 2
-                ? `Select TWO answers (${selectedIds.length}/2 selected).`
-                : `Select ${question.selectCount} answers (${selectedIds.length}/${question.selectCount} selected).`}
+              {`${formatSelectLabel(question.selectCount)} answers (${selectedIds.length}/${question.selectCount} selected).`}
             </p>
           )}
         </div>
